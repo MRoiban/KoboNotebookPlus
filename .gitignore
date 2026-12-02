@@ -35,6 +35,7 @@ plugin-status*.txt
 /mods/custom-notebook-templates/KoboRoot.tgz
 /mods/custom-notebook-templates/libcustomnotebooktemplates.so
 /mods/custom-notebook-templates/src/*.o
+/mods/custom-notebook-templates/src/*.d
 /mods/custom-notebook-templates/src/*.moc
 
 # Common local and credential files.
