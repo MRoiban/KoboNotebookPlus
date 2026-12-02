@@ -48,6 +48,9 @@ uintptr_t const kNotebookGestureUndoVma = 0x64074;
 char const kNotebookGestureRedoSymbol[] =
     "_ZN17IInkNotePadWidget4redoEv";
 uintptr_t const kNotebookGestureRedoVma = 0x64158;
+char const kNotebookGestureActiveToolSymbol[] =
+    "_ZNK17IInkNotePadWidget10activeToolEv";
+uintptr_t const kNotebookGestureActiveToolVma = 0x584d4;
 char const kIInkExportMenuControllerExportNotebookSymbol[] =
     "_ZN24IInkExportMenuController14exportNotebookEb";
 uintptr_t const kIInkExportMenuControllerExportNotebookVma = 0x4868c;
@@ -133,6 +136,16 @@ static void installHookAfterNaturalLoad() {
                 &firmwareApi().notePadRedo);
         pluginState().notebookGestures.actionsReady =
             historyGestureSymbols;
+        // Independent of undo/redo: without it only the lasso toggle is
+        // unavailable.
+        if (!resolvePinned(
+                handle,
+                kNotebookGestureActiveToolSymbol,
+                kNotebookGestureActiveToolVma,
+                &firmwareApi().notePadActiveTool)) {
+            firmwareApi().notePadActiveTool = nullptr;
+            trace("notebook-gesture: active-tool query unavailable");
+        }
         if (historyGestureSymbols)
             trace("notebook-gesture: stock undo/redo actions resolved");
         else

@@ -6,6 +6,10 @@ All notable changes to KoboNotebookPlus will be documented in this file.
 
 ### Added
 
+- Three-finger double tap in a notebook: two quick three-finger taps in the
+  lower-left part of the page switch to the lasso, and the same gesture
+  switches back to the pen. In the upper-left part it flips the eraser type.
+  See `notes/PASSIVE_INPUT.md`.
 - Support Kobo firmware `4.38.23852` alongside `4.38.23697`. In 23852 only
   `libnickel.so.1.0.0` moved: every libnickel function the plugin calls or
   hooks is instruction-for-instruction identical, only at new addresses.

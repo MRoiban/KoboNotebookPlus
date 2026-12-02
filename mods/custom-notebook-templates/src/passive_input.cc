@@ -102,6 +102,18 @@ void GestureRegistry::reset() noexcept {
     }
 }
 
+void GestureRegistry::cancel() noexcept {
+    for (GestureRecognizer* recognizer : recognizers_) {
+        if (!recognizer)
+            continue;
+        try {
+            recognizer->cancel();
+        } catch (...) {
+            // As in reset(): one recognizer must not stop the others.
+        }
+    }
+}
+
 GestureAction GestureRegistry::observe(TouchFrame const& frame) {
     GestureAction selected = { 0 };
     int selectedPriority = std::numeric_limits<int>::min();

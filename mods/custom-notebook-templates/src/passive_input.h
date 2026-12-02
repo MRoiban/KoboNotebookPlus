@@ -76,7 +76,14 @@ public:
     virtual ~GestureRecognizer() {}
 
     virtual GestureAction observe(TouchFrame const& frame) = 0;
+    // Called whenever a touch sequence ends, including normally.
     virtual void reset() = 0;
+    // Called when input is interrupted (pen contact, touch cancel, a new
+    // target). Recognizers that remember anything between sequences, such as
+    // the first tap of a double tap, must forget it here.
+    virtual void cancel() {
+        reset();
+    }
     virtual int priority() const = 0;
 };
 
@@ -89,6 +96,7 @@ public:
     bool registerRecognizer(GestureRecognizer& recognizer);
     bool unregisterRecognizer(GestureRecognizer& recognizer);
     void reset() noexcept;
+    void cancel() noexcept;
     GestureAction observe(TouchFrame const& frame);
     std::size_t size() const;
 

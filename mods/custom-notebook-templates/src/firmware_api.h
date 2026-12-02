@@ -21,6 +21,8 @@ struct FirmwareApi {
     RenderVolume renderVolumeOriginal;
     IInkNotePadHistoryAction notePadUndo;
     IInkNotePadHistoryAction notePadRedo;
+    // Optional: the lasso-toggle gesture is disabled without it.
+    IInkNotePadActiveTool notePadActiveTool;
     IInkExportMenuControllerExportNotebook
         iInkExportMenuControllerExportNotebook;
     IInkNotePadExporterConstructor iInkNotePadExporterConstructorOriginal;

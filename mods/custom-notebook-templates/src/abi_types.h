@@ -198,6 +198,7 @@ typedef void (*SetBrushSizeIndex)(void* controller, int index);
 typedef void (*SetActiveTool)(void* widget, int tool);
 typedef void (*RenderVolume)(void* widget, void const* volume);
 typedef void (*IInkNotePadHistoryAction)(void* widget);
+typedef int (*IInkNotePadActiveTool)(void const* widget);
 typedef void (*IInkExportMenuControllerExportNotebook)(
     void* controller,
     bool fullNotebook);
