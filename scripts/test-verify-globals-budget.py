@@ -286,7 +286,7 @@ class RepositoryGlobalsBudgetTests(unittest.TestCase):
         self.assertEqual(promoted.count("mutex"), 0)
         # Versioned artifact-cache tags, gesture settle constants, export-name
         # bounds, and notebook-open labels are immutable POD/string data only.
-        self.assertEqual(promoted.count("immutable"), 124)
+        self.assertEqual(promoted.count("immutable"), 161)
         self.assertEqual(
             {
                 (declaration.path.name, declaration.name)
@@ -314,6 +314,12 @@ class RepositoryGlobalsBudgetTests(unittest.TestCase):
                 ("templates.cc", "kBackgroundWidth"),
                 ("templates.cc", "kBackgroundHeight"),
                 ("templates.cc", "kTemplateOverlayVersion"),
+                ("templates.cc", "kAgentBackgroundRoot"),
+                ("templates.cc", "kAgentBackgroundPrefix"),
+                ("templates.cc", "kAgentBackgroundIdDigits"),
+                ("templates.cc", "kMaximumAgentBackgrounds"),
+                ("templates.cc", "kMaximumAgentSourceBytes"),
+                ("templates.cc", "kMaximumAgentSourcePixels"),
                 ("templates.cc", "kBackgroundOptionsVma"),
                 ("templates.cc", "kRendererMapVma"),
                 ("templates.cc", "kExpectedBuiltinMapSize"),
@@ -397,6 +403,37 @@ class RepositoryGlobalsBudgetTests(unittest.TestCase):
                 ("notebook_gestures.cc", "kLassoTool"),
                 ("notebook_gestures.cc", "kLassoToggleRegion"),
                 ("notebook_gestures.cc", "kEraserTypeRegion"),
+                ("agent_bridge.cc", "kProtocolVersion"),
+                ("agent_bridge.cc", "kRoot"),
+                ("agent_bridge.cc", "kInbox"),
+                ("agent_bridge.cc", "kOutbox"),
+                ("agent_bridge.cc", "kFiles"),
+                ("agent_bridge.cc", "kMaximumRequestBytes"),
+                ("agent_bridge.cc", "kMaximumStrokes"),
+                ("agent_bridge.cc", "kMaximumPoints"),
+                ("agent_bridge.cc", "kThemeSetToolSymbol"),
+                ("agent_bridge.cc", "kThemeSetToolVma"),
+                ("agent_bridge.cc", "kThemeSetSizeIndexSymbol"),
+                ("agent_bridge.cc", "kThemeSetSizeIndexVma"),
+                ("agent_bridge.cc", "kThemeSetColorIndexSymbol"),
+                ("agent_bridge.cc", "kThemeSetColorIndexVma"),
+                ("agent_bridge.cc", "kStylusManagerInstanceSymbol"),
+                ("agent_bridge.cc", "kStylusManagerToolSymbol"),
+                ("agent_bridge.cc", "kStylusManagerToolCode"),
+                ("agent_bridge.cc", "kPageInkSymbol"),
+                ("agent_bridge.cc", "kPageInkVma"),
+                ("agent_bridge.cc", "kInkStrokeCountSymbol"),
+                ("agent_bridge.cc", "kInkStrokeCountVma"),
+                ("agent_bridge.cc", "kEngineErrorDestructorSymbol"),
+                ("agent_bridge.cc", "kEngineErrorDestructorVma"),
+                ("agent_bridge.cc", "kEditorIsIdleSymbol"),
+                ("agent_bridge.cc", "kEditorIsIdleVma"),
+                ("agent_bridge.cc", "kSwipePageSymbol"),
+                ("agent_bridge.cc", "kSwipePageVma"),
+                ("agent_bridge.cc", "kScrollValueSymbol"),
+                ("agent_bridge.cc", "kScrollValueVma"),
+                ("agent_bridge.cc", "kScrollMaximumSymbol"),
+                ("agent_bridge.cc", "kScrollMaximumVma"),
                 ("plugin_entry.cc", "kIInkExportMenuControllerExportNotebookSymbol"),
                 ("plugin_entry.cc", "kIInkExportMenuControllerExportNotebookVma"),
                 ("plugin_entry.cc", "kIInkNotePadExporterExportVolumeSymbol"),
@@ -442,7 +479,7 @@ class RepositoryGlobalsBudgetTests(unittest.TestCase):
             result.stdout,
         )
         self.assertIn(
-            "promoted-TU immutable namespace objects: 124",
+            "promoted-TU immutable namespace objects: 161",
             result.stdout,
         )
         self.assertIn("Globals budget verified", result.stdout)

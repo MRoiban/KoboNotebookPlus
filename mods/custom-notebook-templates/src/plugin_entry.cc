@@ -107,6 +107,7 @@ static void installHookAfterNaturalLoad() {
         *firmwareApi().rendererMap, pluginState().templates);
     cnt::covers::loadAutomaticCovers(
         *firmwareApi().rendererMap, coverState().customCovers);
+    cnt::templates::loadAgentBackgrounds(*firmwareApi().rendererMap);
 
     BackgroundOptionsAddress replacement;
     replacement.function = _cnt_background_options_hook;
@@ -145,6 +146,16 @@ static void installHookAfterNaturalLoad() {
                 &firmwareApi().notePadActiveTool)) {
             firmwareApi().notePadActiveTool = nullptr;
             trace("notebook-gesture: active-tool query unavailable");
+        }
+        // The agent bridge needs undo/redo and the active-tool query; without
+        // them it stays off and nothing else changes.
+        if (historyGestureSymbols && firmwareApi().notePadActiveTool) {
+            cnt::agent_bridge::start(
+                firmwareApi(),
+                pluginState().notebookGestures,
+                pluginState().agentBridge,
+                handle,
+                cnt::agent_bridge::pluginServices());
         }
         if (historyGestureSymbols)
             trace("notebook-gesture: stock undo/redo actions resolved");

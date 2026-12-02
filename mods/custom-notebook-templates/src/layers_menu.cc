@@ -51,22 +51,35 @@ private:
     QPointer<QObject> widgetObject_;
 };
 
-void runLayerOperation(
+// `quietError` null: the popup path, failures are shown on the Kobo. Non-null:
+// a caller with nobody at the screen (the agent bridge); failures are
+// returned in it, nothing is shown, and deleting is refused because it needs
+// the user's confirmation.
+bool runLayerOperation(
         Dependencies dependencies,
         QObject* controller,
         LayerOperation operation,
-        QString const& id = QString()) {
+        QString const& id = QString(),
+        QString* quietError = nullptr) {
     if (!controller || !dependencies.preview.firmware
             || !dependencies.preview.runtime
             || !dependencies.preview.coverCache) {
-        return;
+        if (quietError)
+            *quietError = QLatin1String("Layers unavailable.");
+        return false;
+    }
+    if (quietError && operation == DeleteActiveLayerOperation) {
+        *quietError = QLatin1String("Deleting a layer needs the user.");
+        return false;
     }
     FirmwareApi& firmware = *dependencies.preview.firmware;
     QObject* const widgetObject =
         notebook_widget::findNotebookWidget(controller);
     if (!widgetObject
             || widgetObject->property("_cnt_layer_operation_active").toBool()) {
-        return;
+        if (quietError)
+            *quietError = QLatin1String("Another layer operation is running.");
+        return false;
     }
     LayerOperationActiveGuard const activeGuard(widgetObject);
 
@@ -89,11 +102,15 @@ void runLayerOperation(
             dependencies.preview.pins.maximumNotebookLayers,
             &context,
             &error)) {
+        if (quietError) {
+            *quietError = error;
+            return false;
+        }
         QObject* const contextWidget =
             notebook_widget::findNotebookWidget(controller);
         layers_preview::showLayerError(
             dependencies.preview, contextWidget, error);
-        return;
+        return false;
     }
 
     if (operation == DeleteActiveLayerOperation) {
@@ -106,7 +123,7 @@ void runLayerOperation(
                     "backup will be created first."),
                 QMessageBox::Yes | QMessageBox::Cancel,
                 QMessageBox::Cancel) != QMessageBox::Yes) {
-            return;
+            return false;
         }
     }
 
@@ -135,14 +152,18 @@ void runLayerOperation(
             "Layer operation failed: unexpected notebook error.");
     }
     if (!succeeded) {
-        layers_preview::showLayerError(
-            dependencies.preview, context.widget, error);
+        if (quietError)
+            *quietError = error;
+        else
+            layers_preview::showLayerError(
+                dependencies.preview, context.widget, error);
     } else if (mutatesLayerState) {
         layers_state::rememberLiveLayerContext(
             firmware,
             *dependencies.preview.runtime,
             context);
     }
+    return succeeded;
 }
 
 QMenu* createNativeLayerPopup(
@@ -562,6 +583,82 @@ void showPopup(Dependencies dependencies, QObject* controller) {
         popup,
         deferredPreviewRows);
     popup->exec(position);
+}
+
+bool listLayers(
+        Dependencies dependencies,
+        QObject* controller,
+        QVector<layers::LayerRecord>* layers,
+        QString* activeId,
+        QString* error) {
+    if (!controller || !layers || !activeId || !error
+            || !dependencies.preview.firmware
+            || !dependencies.preview.runtime
+            || !dependencies.preview.coverCache) {
+        if (error)
+            *error = QLatin1String("Layers unavailable.");
+        return false;
+    }
+    FirmwareApi& firmware = *dependencies.preview.firmware;
+    try {
+        LayerContext context;
+        if (!layers_state::loadLayerContext(
+                firmware,
+                *dependencies.preview.runtime,
+                controller,
+                dependencies.preview.pins.maximumNotebookLayers,
+                &context,
+                error)) {
+            return false;
+        }
+        // Same order as the popup: make the concrete tools match the saved
+        // active layer before reporting which one is active.
+        if (!layers_service::synchronizeSavedActiveLayer(
+                firmware,
+                dependencies.preview.pins.neboBackendPageControllerOffset,
+                dependencies.preview.toolRoutingOperations,
+                context,
+                "agent-list",
+                error)) {
+            return false;
+        }
+        layers_state::rememberLiveLayerContext(
+            firmware, *dependencies.preview.runtime, context);
+        // Bottom to top: the page's own layer first.
+        LayerRecord base;
+        base.id = layers_state::nativeDocumentLayerId(firmware);
+        base.name = QLatin1String("Layer 1");
+        layers->clear();
+        layers->append(base);
+        for (int i = 0; i < context.state.customLayers.size(); ++i)
+            layers->append(context.state.customLayers.at(i));
+        *activeId = context.state.activeId;
+        return true;
+    } catch (...) {
+        *error = QLatin1String("Layers unavailable: notebook engine error.");
+        return false;
+    }
+}
+
+bool addLayerQuietly(
+        Dependencies dependencies,
+        QObject* controller,
+        QString* error) {
+    if (!error)
+        return false;
+    return runLayerOperation(
+        dependencies, controller, AddLayerOperation, QString(), error);
+}
+
+bool selectLayerQuietly(
+        Dependencies dependencies,
+        QObject* controller,
+        QString const& id,
+        QString* error) {
+    if (!error)
+        return false;
+    return runLayerOperation(
+        dependencies, controller, ActivateLayerOperation, id, error);
 }
 
 } // namespace layers_menu

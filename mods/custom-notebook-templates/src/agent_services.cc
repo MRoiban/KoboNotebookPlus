@@ -1,0 +1,169 @@
+#include "agent_bridge.h"
+
+#include "firmware_api.h"
+#include "layers_menu.h"
+#include "notebook_widget.h"
+#include "pages.h"
+#include "templates.h"
+#include "plugin_runtime.h"
+
+#include <QObject>
+#include <QWidget>
+
+namespace cnt {
+namespace agent_bridge {
+namespace {
+
+layers_menu::Dependencies layerDependencies() {
+    layers_preview::Dependencies const preview = {
+        &firmwareApi(),
+        &layerState(),
+        &coverState(),
+        layerToolRoutingOperations(),
+        layerPreviewPins()
+    };
+    layers_menu::Dependencies const menu = {preview, layerMenuPins()};
+    return menu;
+}
+
+bool pageInfo(QObject* notebook, int* index, int* count) {
+    try {
+        pages::PageContext context;
+        QString error;
+        if (!pages::loadPageContext(
+                firmwareApi(), notebook, maximumNotebookPages(),
+                &context, &error)) {
+            return false;
+        }
+        *index = context.index;
+        *count = context.count;
+        return true;
+    } catch (...) {
+        return false;
+    }
+}
+
+bool listLayers(
+        QObject* notebook,
+        QVector<Layer>* layers,
+        QString* activeId,
+        QString* error) {
+    if (!layerState().hooksReady) {
+        *error = QLatin1String("Layers are not available on this firmware.");
+        return false;
+    }
+    QVector<layers::LayerRecord> records;
+    if (!layers_menu::listLayers(
+            layerDependencies(), notebook, &records, activeId, error)) {
+        return false;
+    }
+    layers->clear();
+    for (int i = 0; i < records.size(); ++i) {
+        Layer layer;
+        layer.id = records.at(i).id;
+        layer.name = records.at(i).name;
+        layers->append(layer);
+    }
+    return true;
+}
+
+bool addLayer(QObject* notebook, QString* error) {
+    if (!layerState().hooksReady) {
+        *error = QLatin1String("Layers are not available on this firmware.");
+        return false;
+    }
+    return layers_menu::addLayerQuietly(layerDependencies(), notebook, error);
+}
+
+bool selectLayer(QObject* notebook, QString const& id, QString* error) {
+    if (!layerState().hooksReady) {
+        *error = QLatin1String("Layers are not available on this firmware.");
+        return false;
+    }
+    return layers_menu::selectLayerQuietly(
+        layerDependencies(), notebook, id, error);
+}
+
+QString background(QObject* notebook) {
+    FirmwareApi& firmware = firmwareApi();
+    void* const widget = notebook
+        ? notebook_widget::notePadBackgroundWidget(notebook) : nullptr;
+    if (!widget || !firmware.backgroundType)
+        return QString();
+    try {
+        return firmware.backgroundType(widget);
+    } catch (...) {
+        return QString();
+    }
+}
+
+QStringList backgroundIds() {
+    FirmwareApi& firmware = firmwareApi();
+    return firmware.rendererMap
+        ? QStringList(firmware.rendererMap->keys()) : QStringList();
+}
+
+bool installBackground(
+        QString const& sourcePath,
+        QString const& id,
+        QString const& fit,
+        QString* error) {
+    FirmwareApi& firmware = firmwareApi();
+    if (!firmware.rendererMap) {
+        *error = QLatin1String("Page papers are not available on this firmware.");
+        return false;
+    }
+    try {
+        return templates::installAgentBackground(
+            *firmware.rendererMap, sourcePath, id, fit, error);
+    } catch (...) {
+        *error = QLatin1String("The image could not be converted.");
+        return false;
+    }
+}
+
+bool setBackground(QObject* notebook, QString const& id, QString* error) {
+    FirmwareApi& firmware = firmwareApi();
+    if (!firmware.rendererMap || !firmware.setBackgroundTypeOriginal
+            || !firmware.widgetSave || !firmware.backgroundType) {
+        *error = QLatin1String("Page papers are not available on this firmware.");
+        return false;
+    }
+    // "None" is the stock id of a blank page; it has no renderer entry.
+    if (id != QLatin1String("None") && !firmware.rendererMap->contains(id)) {
+        *error = QLatin1String("unknown paper id");
+        return false;
+    }
+    try {
+        // The stock call the paper picker ends in: it stores the id in the
+        // page's metadata. Saved at once, like the cover editor. The stock
+        // call alone leaves the old paper on screen until the page is next
+        // drawn (seen on the device), so ask for that redraw.
+        firmware.setBackgroundTypeOriginal(notebook, id);
+        firmware.widgetSave(notebook);
+        if (firmware.widgetRefresh)
+            firmware.widgetRefresh(notebook);
+        if (QWidget* const widget = qobject_cast<QWidget*>(notebook))
+            widget->update();
+    } catch (...) {
+        *error = QLatin1String("The notebook refused the paper.");
+        return false;
+    }
+    if (background(notebook) != id) {
+        *error = QLatin1String("The notebook did not take the paper.");
+        return false;
+    }
+    return true;
+}
+
+} // namespace
+
+Services pluginServices() {
+    Services const services = {
+        pageInfo, listLayers, addLayer, selectLayer,
+        background, backgroundIds, installBackground, setBackground};
+    return services;
+}
+
+} // namespace agent_bridge
+} // namespace cnt

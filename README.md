@@ -71,6 +71,10 @@ Click any preview to view it at full size.
   or right to redo. The reusable passive-input router never consumes Kobo's
   touch events, and it queues custom actions until the current Kobo event
   finishes dispatching.
+- **Agent ink** — a program on your computer (`kobo-touch ink`) can draw SVG,
+  write text, and use the eraser and lasso on the open notebook page. It goes
+  through the stock pen path, so the result is ordinary ink. It can also turn
+  pages, manage layers, and put a full-resolution picture behind a page.
 - **Custom paper templates** — drop in your own full-page PNG templates.
 - **Writable covers** — custom notebook covers you can write on as a first
   page.
@@ -196,6 +200,21 @@ variants, and their launcher.
 2. Copy `KoboRoot.tgz` to `/mnt/onboard/.kobo/` over USB.
 3. Eject the device; Nickel installs the package and reboots.
 
+### Over SSH (firmware 4.38.23852, or updating an installed plugin)
+
+The release's `plugin.zip` holds only `libcustomnotebooktemplates.so`. With
+SSH enabled on the Kobo and [kobo-touch](https://github.com/MRoiban/kobo-touch)
+checked out, verify the checksum, copy the library, and restart cleanly:
+
+```sh
+sha256sum -c SHA256SUMS
+kobo-touch/scripts/push-over-ssh.sh libcustomnotebooktemplates.so \
+  /usr/local/Kobo/imageformats/libcustomnotebooktemplates.so kobo
+echo 'sync; (sleep 2; reboot) >/dev/null 2>&1 &' | ssh kobo sh -s
+```
+
+Close any open notebook first. This replaces only the plugin library.
+
 ## Recovery
 
 If Nickel crash-loops or notebooks misbehave after install:
@@ -227,6 +246,11 @@ If Nickel crash-loops or notebooks misbehave after install:
   [`notes/PASSIVE_INPUT.md`](notes/PASSIVE_INPUT.md). Custom recognition can
   resolve its own conflicts, but it cannot cancel or replace a stock Kobo
   gesture.
+- To let an AI agent or a script draw on the open page, use `kobo-touch ink`
+  from [kobo-touch](https://github.com/MRoiban/kobo-touch) (its
+  `docs/INK.md`). Nothing is drawn until the command is run with `--commit`,
+  and touching the screen stops a drawing in progress. The plugin side is
+  described in [`notes/AGENT_INK.md`](notes/AGENT_INK.md).
 - In both normal and Advanced Notebooks, opening export first asks for **Fast**
   or **Best quality**. The normal export menu then opens with **Export this
   page**, **Export full notebook**, and **Export range**. Fast renders PDF pages

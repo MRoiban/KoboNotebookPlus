@@ -34,5 +34,26 @@ static_assert(std::is_pod<Dependencies>::value,
 
 void showPopup(Dependencies dependencies, QObject* controller);
 
+// The popup's operations for a caller with nobody at the screen (the agent
+// bridge). Failures come back in `error`; nothing is shown on the Kobo.
+// `controller` may be the notebook widget itself. Layers are listed bottom
+// to top, the page's own layer ("Layer 1") first. There is no quiet delete:
+// deleting a layer needs the user's confirmation.
+bool listLayers(
+    Dependencies dependencies,
+    QObject* controller,
+    QVector<layers::LayerRecord>* layers,
+    QString* activeId,
+    QString* error);
+bool addLayerQuietly(
+    Dependencies dependencies,
+    QObject* controller,
+    QString* error);
+bool selectLayerQuietly(
+    Dependencies dependencies,
+    QObject* controller,
+    QString const& id,
+    QString* error);
+
 } // namespace layers_menu
 } // namespace cnt
