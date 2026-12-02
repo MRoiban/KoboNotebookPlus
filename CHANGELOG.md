@@ -4,8 +4,35 @@ All notable changes to KoboNotebookPlus will be documented in this file.
 
 ## [Unreleased]
 
+## [0.0.4-alpha] - 2026-12-02
+
 ### Added
 
+- Three-finger double tap in a notebook: two quick three-finger taps in the
+  lower-left part of the page switch to the lasso, and the same gesture
+  switches back to the pen. In the upper-left part it flips the eraser type.
+  See `notes/PASSIVE_INPUT.md`.
+- Agent ink bridge: `kobo-touch ink` can draw strokes on the open notebook
+  page and switch tools (pen type, size and shade, erasers, lasso), with undo
+  and redo. Strokes are replayed as pen-flagged touch events through the stock
+  stylus handlers; no MyScript entry point is called. Requests travel as files
+  under `/tmp/knp-agent` (tmpfs). A stroke is refused unless the notebook's
+  tool matches the request, and real input stops a drawing at once. See
+  `notes/AGENT_INK.md`.
+- Agent ink bridge, protocol 2: every reply reports the showing page's stroke
+  count (read from the notebook's own data), whether the engine is idle, and
+  the page number and count. New requests turn pages (`page`: next, prev or a
+  page number) and list, add and select layers (`layer`) without the menus.
+  Stroke requests can return the stroke count after every stroke and take
+  real-time pacing options. Page, layer, background and history requests are
+  refused while the engine is busy.
+- Page backgrounds from the agent bridge (`kobo-touch notebook background
+  IMAGE`): a PNG or JPEG becomes the full-resolution paper of the showing
+  page, at once and without a restart. Pictures are converted on the Kobo,
+  stored once by content id under
+  `.kobo/iink/custom-notebook-templates/backgrounds/`, kept out of the paper
+  picker, and registered again at startup. MyScript is only read; pages and layers go through the
+  stock page-turn call and the plugin's existing layer code.
 - Support Kobo firmware `4.38.23852` alongside `4.38.23697`. In 23852 only
   `libnickel.so.1.0.0` moved: every libnickel function the plugin calls or
   hooks is instruction-for-instruction identical, only at new addresses.

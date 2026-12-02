@@ -91,6 +91,7 @@ void PassiveInputRouter::setTarget(QWidget* target) {
 
 void PassiveInputRouter::rebindTarget(QWidget* target) {
     resetSequence();
+    gestures_.cancel();
     clearPendingActions();
     tabletContactOpen_ = false;
     target_ = target;
@@ -291,6 +292,7 @@ void PassiveInputRouter::resetSequence() {
 
 void PassiveInputRouter::cancelInputSequence() {
     resetSequence();
+    gestures_.cancel();
     clearQueuedAction();
     ++inputEpoch_;
 }

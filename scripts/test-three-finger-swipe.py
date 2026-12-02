@@ -71,6 +71,8 @@ def verify_observer_is_passive(source_dir: Path) -> None:
     )
     registrations = (
         "gestures().registerRecognizer(horizontalThreeFingerSwipe_)",
+        "gestures().registerRecognizer(lassoToggleDoubleTap_)",
+        "gestures().registerRecognizer(eraserTypeDoubleTap_)",
     )
     missing = [item for item in registrations if item not in integration]
     if missing:
@@ -153,6 +155,20 @@ def main() -> None:
             check=True,
         )
         subprocess.run([str(swipe_executable)], check=True)
+
+        double_tap_executable = Path(temporary) / "double-tap-test"
+        subprocess.run(
+            common
+            + [
+                str(core),
+                str(source_dir / "three_finger_double_tap.cc"),
+                str(root / "scripts" / "test-three-finger-double-tap.cc"),
+                "-o",
+                str(double_tap_executable),
+            ],
+            check=True,
+        )
+        subprocess.run([str(double_tap_executable)], check=True)
 
         registry_executable = Path(temporary) / "passive-input-test"
         subprocess.run(

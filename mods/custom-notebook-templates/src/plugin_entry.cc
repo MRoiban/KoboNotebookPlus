@@ -48,6 +48,9 @@ uintptr_t const kNotebookGestureUndoVma = 0x64074;
 char const kNotebookGestureRedoSymbol[] =
     "_ZN17IInkNotePadWidget4redoEv";
 uintptr_t const kNotebookGestureRedoVma = 0x64158;
+char const kNotebookGestureActiveToolSymbol[] =
+    "_ZNK17IInkNotePadWidget10activeToolEv";
+uintptr_t const kNotebookGestureActiveToolVma = 0x584d4;
 char const kIInkExportMenuControllerExportNotebookSymbol[] =
     "_ZN24IInkExportMenuController14exportNotebookEb";
 uintptr_t const kIInkExportMenuControllerExportNotebookVma = 0x4868c;
@@ -104,6 +107,7 @@ static void installHookAfterNaturalLoad() {
         *firmwareApi().rendererMap, pluginState().templates);
     cnt::covers::loadAutomaticCovers(
         *firmwareApi().rendererMap, coverState().customCovers);
+    cnt::templates::loadAgentBackgrounds(*firmwareApi().rendererMap);
 
     BackgroundOptionsAddress replacement;
     replacement.function = _cnt_background_options_hook;
@@ -133,6 +137,26 @@ static void installHookAfterNaturalLoad() {
                 &firmwareApi().notePadRedo);
         pluginState().notebookGestures.actionsReady =
             historyGestureSymbols;
+        // Independent of undo/redo: without it only the lasso toggle is
+        // unavailable.
+        if (!resolvePinned(
+                handle,
+                kNotebookGestureActiveToolSymbol,
+                kNotebookGestureActiveToolVma,
+                &firmwareApi().notePadActiveTool)) {
+            firmwareApi().notePadActiveTool = nullptr;
+            trace("notebook-gesture: active-tool query unavailable");
+        }
+        // The agent bridge needs undo/redo and the active-tool query; without
+        // them it stays off and nothing else changes.
+        if (historyGestureSymbols && firmwareApi().notePadActiveTool) {
+            cnt::agent_bridge::start(
+                firmwareApi(),
+                pluginState().notebookGestures,
+                pluginState().agentBridge,
+                handle,
+                cnt::agent_bridge::pluginServices());
+        }
         if (historyGestureSymbols)
             trace("notebook-gesture: stock undo/redo actions resolved");
         else

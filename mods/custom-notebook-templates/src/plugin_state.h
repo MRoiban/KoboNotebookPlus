@@ -1,5 +1,6 @@
 #pragma once
 
+#include "agent_bridge.h"
 #include "cover_cache.h"
 #include "eraser_menu.h"
 #include "export_range.h"
@@ -66,6 +67,7 @@ struct PluginState {
     cnt::eraser_menu::RuntimeState eraser;
     cnt::SettingsStore settings;
     cnt::notebook_gestures::RuntimeState notebookGestures;
+    cnt::agent_bridge::RuntimeState agentBridge;
     cnt::notebook_sleep::RuntimeState notebookSleep;
     cnt::visibility::RuntimeState visibility;
     HookRuntimeState hooks;

@@ -203,7 +203,7 @@ class HotPathPolicyTests(unittest.TestCase):
         self.assertNotIn(
             "applyConfiguredEraserSizeForWidget", tool_theme
         )
-        operation = function_body(menu, "void runLayerOperation(")
+        operation = function_body(menu, "bool runLayerOperation(")
         self.assertLess(
             operation.index("invalidateLiveLayerContext("),
             operation.index("performLayerOperation("),

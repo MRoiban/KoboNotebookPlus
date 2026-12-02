@@ -131,6 +131,27 @@ void testRegistrationAndResetLifecycle() {
         "second unregister must report false");
 }
 
+void testCancelDefaultsToReset() {
+    GestureRegistry registry;
+    RecordingRecognizer first(51, 500, 1);
+    ThrowingResetRecognizer throwing;
+    RecordingRecognizer last(52, 500, 1);
+    registry.registerRecognizer(first);
+    registry.registerRecognizer(throwing);
+    registry.registerRecognizer(last);
+
+    int const firstBefore = first.resets();
+    int const lastBefore = last.resets();
+    throwing.enableThrow();
+    registry.cancel();
+    require(
+        first.resets() == firstBefore + 1,
+        "cancel must fall back to reset");
+    require(
+        last.resets() == lastBefore + 1,
+        "throwing recognizer prevented later cancel");
+}
+
 void testEveryRecognizerObservesAndPriorityWins() {
     GestureRegistry registry;
     RecordingRecognizer low(21, 200, 1);
@@ -215,6 +236,7 @@ void testThrowingResetCannotEscapeRegistry() {
 
 int main() {
     testRegistrationAndResetLifecycle();
+    testCancelDefaultsToReset();
     testEveryRecognizerObservesAndPriorityWins();
     testRegistrationOrderBreaksPriorityTie();
     testNormalizedFrameMetrics();

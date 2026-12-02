@@ -78,6 +78,14 @@ read-only on the Mac (`diskutil mount readOnly`).
   with one exception. **Touch input may be written to `/dev/input/event2`**
   (Elan touchscreen) through kobo-touch (github.com/MRoiban/kobo-touch). Never inject
   events on the power key (`event4`) or `event0`.
+- **Ink on notebook pages goes through the plugin's agent bridge**
+  (`kobo-touch ink`, see `notes/AGENT_INK.md`). It sends Qt touch events inside
+  Nickel and writes nothing under `/dev` or `/sys`; its request files live in
+  `/tmp/knp-agent`. Two requests write to `/mnt/onboard`, from inside Nickel:
+  `background` stores a page picture under
+  `.kobo/iink/custom-notebook-templates/backgrounds/` and saves the notebook,
+  and `layer add` saves the notebook and its usual backup. Preview first, commit second, and never draw
+  over or erase the user's own notes unless asked.
 - **When driving the UI** (kobo-touch): screenshot before and after every
   action. Never tap through factory reset, sign out, "Connect" (USB drive),
   firmware or storage settings, or delete dialogs without asking the user
@@ -203,3 +211,12 @@ inactivity. Injected taps probably reset that timer (not yet verified). Keep it 
   and also checks that the `nickel_pins.cc` column matches the library. A new
   firmware needs a new profile there and a new column in `nickel_pins.cc`.
 - Run `make -C mods/custom-notebook-templates check` before every deploy.
+- **Agent bridge:** it logs `agent-bridge: ready at /tmp/knp-agent protocol=2`
+  to the status file when it starts. Measure with the notebook's own stroke
+  count (`ink_strokes` in every reply, `kobo-touch ink bench`), not with
+  screenshots. Never turn pages, change layers or undo while `engine_idle` is
+  false: the Kobo rebooted on 2026-12-01 during a page turn sent right after
+  1,963 undo steps and eraser strokes (`notes/AGENT_INK.md`). Exercise it with `kobo-touch ink look` and
+  `kobo-touch ink draw … --commit` on a scratch notebook; `kobo-touch`'s
+  `python3 tests/test_ink.py` covers the client offline. Close the notebook
+  (toolbar, then Back) before any reboot so unsaved ink is written out.

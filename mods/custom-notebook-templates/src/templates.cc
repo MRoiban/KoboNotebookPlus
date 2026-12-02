@@ -9,6 +9,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QImage>
+#include <QImageReader>
 #include <QIODevice>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -35,6 +36,13 @@ int const kMaximumCustomTemplates = 32;
 int const kBackgroundWidth = 1404;
 int const kBackgroundHeight = 1872;
 char const kTemplateOverlayVersion[] = "template-overlay-v2";
+char const kAgentBackgroundRoot[] =
+    "/mnt/onboard/.kobo/iink/custom-notebook-templates/backgrounds/";
+char const kAgentBackgroundPrefix[] = "Agent_";
+int const kAgentBackgroundIdDigits = 12;
+int const kMaximumAgentBackgrounds = 200;
+qint64 const kMaximumAgentSourceBytes = 24 * 1024 * 1024;
+qint64 const kMaximumAgentSourcePixels = 16 * 1000 * 1000;
 
 // Binary Ninja image addresses minus its 0x10000 analysis base.
 uintptr_t const kBackgroundOptionsVma = 0x78c9c;
@@ -240,6 +248,174 @@ bool loadManifest(
     trace(QLatin1String("manifest: loaded templates count=")
         + QString::number(parsed.size()));
     nh_log("loaded %d custom notebook templates from manifest", parsed.size());
+    return true;
+}
+
+bool agentBackgroundId(QString const& id) {
+    int const prefix = static_cast<int>(sizeof(kAgentBackgroundPrefix) - 1);
+    if (id.size() != prefix + kAgentBackgroundIdDigits
+            || !id.startsWith(QLatin1String(kAgentBackgroundPrefix))) {
+        return false;
+    }
+    for (int i = prefix; i < id.size(); ++i) {
+        ushort const c = id.at(i).unicode();
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')))
+            return false;
+    }
+    return true;
+}
+
+namespace {
+
+// The renderer map holds a base path; Kobo inserts "_condor" before ".png"
+// when it loads the paper. Only that device copy exists on disk.
+QString agentBackgroundBasePath(QString const& id) {
+    return QLatin1String(kAgentBackgroundRoot) + id + QLatin1String(".png");
+}
+
+QString agentBackgroundFilePath(QString const& id) {
+    return QLatin1String(kAgentBackgroundRoot) + id
+        + QLatin1String(kCondorSuffix);
+}
+
+} // namespace
+
+int loadAgentBackgrounds(QMap<QString, QString>& rendererMap) {
+    QDir directory(QString::fromLatin1(kAgentBackgroundRoot));
+    if (!directory.exists())
+        return 0;
+    QStringList const names = directory.entryList(
+        QStringList() << QLatin1String("Agent_*_condor.png"),
+        QDir::Files | QDir::NoSymLinks, QDir::Name);
+    int loaded = 0;
+    for (int i = 0; i < names.size() && loaded < kMaximumAgentBackgrounds; ++i) {
+        QString id = names.at(i);
+        id.chop(static_cast<int>(sizeof(kCondorSuffix) - 1));
+        if (!agentBackgroundId(id) || rendererMap.contains(id))
+            continue;
+        rendererMap.insert(id, agentBackgroundBasePath(id));
+        ++loaded;
+    }
+    trace(QLatin1String("agent-backgrounds: loaded count=")
+        + QString::number(loaded));
+    return loaded;
+}
+
+bool installAgentBackground(
+        QMap<QString, QString>& rendererMap,
+        QString const& sourcePath,
+        QString const& id,
+        QString const& fit,
+        QString* error) {
+    if (!agentBackgroundId(id)) {
+        *error = QLatin1String("bad background id");
+        return false;
+    }
+    bool const cover = fit == QLatin1String("cover");
+    bool const stretch = fit == QLatin1String("stretch");
+    if (!cover && !stretch && fit != QLatin1String("contain")) {
+        *error = QLatin1String("fit must be contain, cover or stretch");
+        return false;
+    }
+    QFileInfo const source(sourcePath);
+    if (!source.isFile() || source.size() <= 0
+            || source.size() > kMaximumAgentSourceBytes) {
+        *error = QLatin1String("image missing or larger than 24 MB");
+        return false;
+    }
+
+    QImageReader reader(sourcePath);
+    reader.setDecideFormatFromContent(true);
+    QSize const natural = reader.size();
+    if (!natural.isValid() || natural.width() < 1 || natural.height() < 1
+            || static_cast<qint64>(natural.width()) * natural.height()
+                > kMaximumAgentSourcePixels) {
+        *error = QLatin1String(
+            "not a readable PNG or JPEG, or more than 16 megapixels");
+        return false;
+    }
+    QSize const page(kBackgroundWidth, kBackgroundHeight);
+    QSize scaled = natural;
+    scaled.scale(page, stretch ? Qt::IgnoreAspectRatio
+        : cover ? Qt::KeepAspectRatioByExpanding : Qt::KeepAspectRatio);
+    // The decoder scales while it reads (cheap for JPEG); a second smooth
+    // pass below settles the exact size.
+    reader.setScaledSize(scaled);
+    QImage picture = reader.read();
+    if (picture.isNull()) {
+        *error = QLatin1String("image could not be decoded: ")
+            + reader.errorString();
+        return false;
+    }
+    if (picture.size() != scaled) {
+        picture = picture.scaled(
+            scaled, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+    }
+    picture = picture.convertToFormat(QImage::Format_ARGB32);
+    if (picture.isNull()) {
+        *error = QLatin1String("out of memory");
+        return false;
+    }
+
+    // Same contract as the built-in papers (see syncTemplateOverlay): the
+    // paper is drawn above live ink, so white must be transparent and
+    // darkness black at matching opacity. The picture is centred on a white
+    // page; its own transparency counts as white.
+    QImage overlay(page, QImage::Format_ARGB32);
+    if (overlay.isNull()) {
+        *error = QLatin1String("out of memory");
+        return false;
+    }
+    overlay.fill(qRgba(0, 0, 0, 0));
+    int const left = (page.width() - picture.width()) / 2;
+    int const top = (page.height() - picture.height()) / 2;
+    for (int y = 0; y < page.height(); ++y) {
+        int const sy = y - top;
+        if (sy < 0 || sy >= picture.height())
+            continue;
+        QRgb const* const from =
+            reinterpret_cast<QRgb const*>(picture.constScanLine(sy));
+        QRgb* const to = reinterpret_cast<QRgb*>(overlay.scanLine(y));
+        for (int x = 0; x < page.width(); ++x) {
+            int const sx = x - left;
+            if (sx < 0 || sx >= picture.width())
+                continue;
+            int const alpha = qAlpha(from[sx]);
+            int const gray = (qGray(from[sx]) * alpha + 255 * (255 - alpha)) / 255;
+            to[x] = qRgba(0, 0, 0, 255 - gray);
+        }
+    }
+
+    QByteArray encoded;
+    QBuffer buffer(&encoded);
+    if (!buffer.open(QIODevice::WriteOnly) || !overlay.save(&buffer, "PNG")) {
+        *error = QLatin1String("could not encode the page image");
+        return false;
+    }
+    buffer.close();
+    if (!QDir().mkpath(QLatin1String(kAgentBackgroundRoot))) {
+        *error = QLatin1String("could not create the backgrounds folder");
+        return false;
+    }
+    if (!rendererMap.contains(id)) {
+        int stored = 0;
+        for (QMap<QString, QString>::const_iterator it = rendererMap.constBegin();
+                it != rendererMap.constEnd(); ++it) {
+            if (agentBackgroundId(it.key()))
+                ++stored;
+        }
+        if (stored >= kMaximumAgentBackgrounds) {
+            *error = QLatin1String("200 backgrounds are stored already");
+            return false;
+        }
+    }
+    if (!fs_util::writeBytesIfChanged(agentBackgroundFilePath(id), encoded)) {
+        *error = QLatin1String("could not write the page image");
+        return false;
+    }
+    rendererMap.insert(id, agentBackgroundBasePath(id));
+    trace(QLatin1String("agent-backgrounds: installed ") + id
+        + QLatin1String(" bytes=") + QString::number(encoded.size()));
     return true;
 }
 
