@@ -4,6 +4,8 @@ All notable changes to KoboNotebookPlus will be documented in this file.
 
 ## [Unreleased]
 
+## [0.0.4-alpha] - 2026-12-02
+
 ### Added
 
 - Three-finger double tap in a notebook: two quick three-finger taps in the
