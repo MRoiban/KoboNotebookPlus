@@ -6,6 +6,8 @@
 #include <QPoint>
 #include <QString>
 
+#include <vector>
+
 class QWidget;
 struct FirmwareApi;
 
@@ -31,6 +33,17 @@ struct Capabilities {
           convert(false) {}
 };
 
+// Reads two model-space points (first and last sample: x0,y0,x1,y1) for
+// every stroke of the showing page, in stroke order. The engine moves whole
+// ink groups, so a transform is checked against this before and after.
+struct StrokeProbe {
+    typedef bool (*Fn)(void* context, std::vector<float>* anchors);
+    Fn fn;
+    void* context;
+    StrokeProbe() : fn(nullptr), context(nullptr) {}
+    StrokeProbe(Fn fn_, void* context_) : fn(fn_), context(context_) {}
+};
+
 // Direct MyScript selection and editing backend for the agent bridge.
 // Resolves all additional libiink.so symbols against pinned ELF VMAs at
 // initialization and fails closed if any symbol does not match.
@@ -54,7 +67,8 @@ public:
         QJsonObject const& request,
         QJsonObject* response,
         QString* errorCode,
-        QString* errorDetail) const;
+        QString* errorDetail,
+        StrokeProbe const& probe = StrokeProbe()) const;
 
 private:
     struct Impl;

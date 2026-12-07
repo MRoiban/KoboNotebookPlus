@@ -6,6 +6,8 @@
 #include <QPoint>
 #include <QString>
 
+#include <vector>
+
 class QObject;
 class QWidget;
 struct FirmwareApi;
@@ -50,6 +52,14 @@ public:
         QJsonObject* response,
         QString* errorCode,
         QString* errorDetail) const;
+
+    // First and last sample of every stroke in model units (x0,y0,x1,y1 per
+    // stroke). False when any stroke cannot be read.
+    bool strokeAnchors(
+        FirmwareApi& api,
+        QWidget* notebook,
+        int strokeCount,
+        std::vector<float>* anchors) const;
 
     // {"op":"read","what":"text"|"jiix","strokes":false}
     // The engine's own export of the showing page, as a string.

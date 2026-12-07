@@ -424,6 +424,75 @@ bool Engine::readStrokes(
     }
 }
 
+bool Engine::strokeAnchors(
+        FirmwareApi& api,
+        QWidget* notebook,
+        int strokeCount,
+        std::vector<float>* anchors) const {
+    anchors->clear();
+    void* const editor = notebook_widget::notePadEditor(notebook);
+    if (!capabilities().readStrokes || !editor || strokeCount < 0
+            || strokeCount > kMaximumStrokes) {
+        return false;
+    }
+    try {
+        SharedPart const part = api.editorGetPart(editor);
+        if (!part)
+            return false;
+        PageBox page(api);
+        api.partGetPage(page.bytes, part.get());
+        page.constructed = true;
+        HandleBox ink(api);
+        pageInk_(ink.reference, page.bytes);
+        ink.constructed = true;
+        if (!ink.reference[0])
+            return false;
+        anchors->resize(static_cast<size_t>(strokeCount) * 4);
+        for (int index = 0; index < strokeCount; ++index) {
+            ExpectedStroke got;
+            std::memset(&got, 0, sizeof(got));
+            inkStrokeAt_(&got, ink.reference, index);
+            bool const gotOk = got.ok != 0 && got.handle != nullptr;
+            HandleBox stroke(api);
+            stroke.reference[0] = got.handle;
+            stroke.constructed = gotOk;
+            engineErrorDtor_(got.error);
+            if (!gotOk) {
+                anchors->clear();
+                return false;
+            }
+            ExpectedInt count;
+            std::memset(&count, 0, sizeof(count));
+            strokeSampleCount_(&count, stroke.reference);
+            bool const countOk = count.ok != 0;
+            int const samples = count.value;
+            engineErrorDtor_(count.error);
+            if (!countOk || samples < 1)
+                return false;
+            InkPoint ends[2];
+            for (int k = 0; k < 2; ++k) {
+                ExpectedVoid read;
+                std::memset(&read, 0, sizeof(read));
+                strokePoints_(&read, stroke.reference,
+                    k == 0 ? 0 : samples - 1, 1, &ends[k]);
+                bool const readOk = read.ok != 0;
+                engineErrorDtor_(read.error);
+                if (!readOk)
+                    return false;
+            }
+            size_t const at = static_cast<size_t>(index) * 4;
+            (*anchors)[at] = ends[0].x;
+            (*anchors)[at + 1] = ends[0].y;
+            (*anchors)[at + 2] = ends[1].x;
+            (*anchors)[at + 3] = ends[1].y;
+        }
+        return true;
+    } catch (...) {
+        anchors->clear();
+        return false;
+    }
+}
+
 bool Engine::exportText(
         FirmwareApi& api,
         QWidget* notebook,

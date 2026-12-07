@@ -9,6 +9,7 @@
 #include "templates.h"
 #include "plugin_runtime.h"
 
+#include <QFileInfo>
 #include <QObject>
 #include <QWidget>
 
@@ -204,11 +205,22 @@ bool save(QObject* notebook, QString* error) {
     }
     try {
         firmware.widgetSave(notebook);
-        return true;
     } catch (...) {
         *error = QLatin1String("The notebook did not save.");
         return false;
     }
+    // The stock save reports nothing. A failed one leaves the notebook as
+    // "<name>.nebo~" with no "<name>.nebo".
+    try {
+        if (firmware.widgetFilePath
+                && !QFileInfo(firmware.widgetFilePath(notebook)).isFile()) {
+            *error = QLatin1String(
+                "The notebook file is missing after the save.");
+            return false;
+        }
+    } catch (...) {
+    }
+    return true;
 }
 
 bool duplicatePage(QObject* notebook, QString* error) {

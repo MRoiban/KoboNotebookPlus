@@ -1181,6 +1181,27 @@ Capabilities Engine::capabilities() const {
     return cap;
 }
 
+namespace {
+
+// How many strokes have a different first or last point.
+int movedStrokes(std::vector<float> const& before,
+        std::vector<float> const& after) {
+    if (before.size() != after.size())
+        return -1;
+    int moved = 0;
+    for (size_t i = 0; i + 3 < before.size(); i += 4) {
+        for (size_t k = 0; k < 4; ++k) {
+            if (std::fabs(before[i + k] - after[i + k]) > 1e-3f) {
+                ++moved;
+                break;
+            }
+        }
+    }
+    return moved;
+}
+
+} // namespace
+
 bool Engine::execute(
         FirmwareApi& api,
         agent_bridge::Services const& services,
@@ -1189,7 +1210,8 @@ bool Engine::execute(
         QJsonObject const& request,
         QJsonObject* response,
         QString* errorCode,
-        QString* errorDetail) const {
+        QString* errorDetail,
+        StrokeProbe const& probe) const {
     if (!impl_->coreReady) {
         *errorCode = QLatin1String("unavailable");
         *errorDetail = QLatin1String("selection");
@@ -1393,45 +1415,130 @@ bool Engine::execute(
         Affine2D const modelM = Affine2D::multiply(
             modelFromView, Affine2D::multiply(viewM, viewFromModel));
 
-        bool applied = false;
-        QString method;
-        if (impl_->editorTransform) {
+        // The backend moves the content nodes of its own active selection;
+        // a selection built here carries none, and transforming it does
+        // nothing. So make it the active selection and transform the one
+        // the editor hands back (device run 2026-12-07).
+        SharedContentSelection target = contentSel;
+        if (!usedCurrent) {
             try {
-                impl_->editorTransform(
-                    editor, contentSel, modelM.toGraphicsTransform());
-                applied = true;
-                method = QLatin1String("editor");
+                impl_->editorSetSelection(editor, contentSel);
+                target = impl_->editorGetSelection(editor);
             } catch (...) {
-                applied = false;
+                target = SharedContentSelection();
+            }
+            RectD adopted;
+            try {
+                if (target) {
+                    adopted = mapModelBoxToScreen(
+                        impl_->contentSelectionGetBox(target.get()),
+                        viewFromModel, pageOrigin);
+                }
+            } catch (...) {
+            }
+            if (!adopted.valid
+                    || std::fabs(adopted.x - boxBefore.x) > 6.0
+                    || std::fabs(adopted.y - boxBefore.y) > 6.0
+                    || std::fabs(adopted.w - boxBefore.w) > 6.0
+                    || std::fabs(adopted.h - boxBefore.h) > 6.0) {
+                try {
+                    impl_->editorSetSelection(
+                        editor, SharedContentSelection());
+                } catch (...) {
+                }
+                *errorCode = QLatin1String("transform-failed");
+                *errorDetail =
+                    QLatin1String("the notebook did not adopt the selection");
+                return false;
             }
         }
-        // No fallback: when the editor refuses a transform, applying it
-        // through the page's selection would skip the backend's model
-        // update and its locks.
-        if (!applied) {
+        std::vector<float> anchorsBefore;
+        bool const probed = probe.fn
+            && probe.fn(probe.context, &anchorsBefore);
+        try {
+            impl_->editorTransform(
+                editor, target, modelM.toGraphicsTransform());
+        } catch (...) {
+            // No fallback: applying the transform through the page's
+            // selection would skip the backend's model update and locks.
             *errorCode = QLatin1String("transform-failed");
             *errorDetail = QLatin1String("backend rejected transform");
             return false;
         }
+        std::vector<float> anchorsAfter;
+        int const moved = probed && probe.fn(probe.context, &anchorsAfter)
+            ? movedStrokes(anchorsBefore, anchorsAfter) : -1;
+        if (moved == 0) {
+            refreshNotebook(api, notebook);
+            *errorCode = QLatin1String("transform-noop");
+            return false;
+        }
+        if (moved > 0 && strokeCount >= 0 && moved > strokeCount) {
+            // The engine moved the whole ink group the selection is part
+            // of. Put it back and say so.
+            bool reverted = false;
+            Affine2D inverse;
+            if (modelM.invert(&inverse)) {
+                try {
+                    SharedContentSelection const again =
+                        impl_->editorGetSelection(editor);
+                    if (again) {
+                        impl_->editorTransform(
+                            editor, again, inverse.toGraphicsTransform());
+                        std::vector<float> anchorsBack;
+                        if (probe.fn(probe.context, &anchorsBack)) {
+                            int worst = 0;
+                            if (anchorsBack.size() == anchorsBefore.size()) {
+                                for (size_t i = 0;
+                                        i < anchorsBack.size(); ++i) {
+                                    if (std::fabs(anchorsBack[i]
+                                            - anchorsBefore[i]) > 0.05f)
+                                        ++worst;
+                                }
+                                reverted = worst == 0;
+                            }
+                        }
+                    }
+                } catch (...) {
+                }
+            }
+            try {
+                impl_->editorSetSelection(editor, SharedContentSelection());
+            } catch (...) {
+            }
+            refreshNotebook(api, notebook);
+            *errorCode = QLatin1String("partial-group");
+            *errorDetail = QString::number(strokeCount)
+                + QLatin1String(" selected, ") + QString::number(moved)
+                + QLatin1String(reverted
+                    ? " in the ink group; moved back"
+                    : " in the ink group; NOT moved back");
+            return false;
+        }
 
-        refreshNotebook(api, notebook);
         response->insert(QLatin1String("box_before"), rectJson(boxBefore));
-        response->insert(QLatin1String("method"), method);
-        // Compute updated bounding box if we have a live core selection.
+        response->insert(QLatin1String("method"), QLatin1String("editor"));
+        if (moved >= 0)
+            response->insert(QLatin1String("strokes_moved"), moved);
         // The edit is already applied; a failed read-back must not turn the
         // reply into an error.
         try {
-            if (!usedCurrent && coreSel.constructed
-                    && !api.selectionIsEmpty(coreSel.ptr())) {
-                ExtentOpaque const afterExt =
-                    impl_->selectionExtent(coreSel.ptr(), kExtentPolicyInk);
-                RectD const afterBox =
-                    mapModelExtentToScreen(afterExt, viewFromModel, pageOrigin);
+            SharedContentSelection const after =
+                impl_->editorGetSelection(editor);
+            if (after) {
+                RectD const afterBox = mapModelBoxToScreen(
+                    impl_->contentSelectionGetBox(after.get()),
+                    viewFromModel, pageOrigin);
                 response->insert(QLatin1String("box_after"), rectJson(afterBox));
                 response->insert(QLatin1String("box"), rectJson(afterBox));
             }
+            if (!usedCurrent
+                    && !request.value(QLatin1String("show")).toBool(false)) {
+                impl_->editorSetSelection(editor, SharedContentSelection());
+            }
         } catch (...) {
         }
+        refreshNotebook(api, notebook);
         return true;
     }
 
@@ -1599,7 +1706,19 @@ bool Engine::execute(
             return false;
         }
         try {
-            impl_->editorConvert(editor, contentSel, stateValue);
+            // As for transform: convert acts on the active selection.
+            SharedContentSelection active = contentSel;
+            if (!usedCurrent) {
+                impl_->editorSetSelection(editor, contentSel);
+                active = impl_->editorGetSelection(editor);
+                if (!active) {
+                    *errorCode = QLatin1String("convert-failed");
+                    *errorDetail = QLatin1String(
+                        "the notebook did not adopt the selection");
+                    return false;
+                }
+            }
+            impl_->editorConvert(editor, active, stateValue);
             refreshNotebook(api, notebook);
             response->insert(QLatin1String("converted"), true);
             response->insert(QLatin1String("state"), target);

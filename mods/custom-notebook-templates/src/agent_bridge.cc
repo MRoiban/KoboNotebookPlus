@@ -10,6 +10,7 @@
 #include "settings.h"
 #include "templates.h"
 
+#include <QFileInfo>
 #include <QApplication>
 #include <QByteArray>
 #include <QCoreApplication>
@@ -35,6 +36,8 @@
 #include <QTouchDevice>
 #include <QTouchEvent>
 #include <QVector>
+
+#include <vector>
 #include <QWidget>
 #include <QWindow>
 
@@ -676,8 +679,12 @@ private:
         status.insert(QLatin1String("can"), can);
         if (api_.widgetFilePath) {
             try {
-                status.insert(QLatin1String("file"),
-                    api_.widgetFilePath(notebook));
+                QString const path = api_.widgetFilePath(notebook);
+                status.insert(QLatin1String("file"), path);
+                // False after a failed engine save, which leaves the
+                // notebook as "<name>.nebo~" (2026-12-07).
+                status.insert(QLatin1String("file_present"),
+                    QFileInfo(path).isFile());
             } catch (...) {
             }
         }
@@ -1201,6 +1208,17 @@ private:
         replyOk(id, response);
     }
 
+    struct ProbeContext {
+        Bridge* bridge;
+        QWidget* notebook;
+    };
+    static bool probeAnchors(void* context, std::vector<float>* anchors) {
+        ProbeContext* const c = static_cast<ProbeContext*>(context);
+        return c->bridge->content_.strokeAnchors(
+            c->bridge->api_, c->notebook,
+            c->bridge->inkStrokes(c->notebook), anchors);
+    }
+
     // {"op":"read","what":"strokes"|"text"|"jiix", ...}: the showing page's
     // content, read from the engine. Changes nothing.
     void read(QString const& id, QJsonObject const& request) {
@@ -1688,9 +1706,12 @@ private:
         QJsonObject response;
         QString errorCode;
         QString errorDetail;
+        ProbeContext probeContext = {this, notebook};
         if (!selection_.execute(
                 api_, services_, notebook, origin, request,
-                &response, &errorCode, &errorDetail)) {
+                &response, &errorCode, &errorDetail,
+                agent_selection::StrokeProbe(
+                    &Bridge::probeAnchors, &probeContext))) {
             QByteArray const codeBytes = errorCode.toUtf8();
             replyError(id,
                 codeBytes.isEmpty() ? "selection-failed" : codeBytes.constData(),
