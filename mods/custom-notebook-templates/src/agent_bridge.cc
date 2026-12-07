@@ -1,5 +1,8 @@
 #include "agent_bridge.h"
 
+#include "agent_content.h"
+#include "agent_selection.h"
+#include "plugin_runtime.h"
 #include "firmware_api.h"
 #include "firmware_resolver.h"
 #include "notebook_gestures.h"
@@ -7,6 +10,7 @@
 #include "settings.h"
 #include "templates.h"
 
+#include <QFileInfo>
 #include <QApplication>
 #include <QByteArray>
 #include <QCoreApplication>
@@ -32,6 +36,8 @@
 #include <QTouchDevice>
 #include <QTouchEvent>
 #include <QVector>
+
+#include <vector>
 #include <QWidget>
 #include <QWindow>
 
@@ -44,7 +50,8 @@ namespace cnt {
 namespace agent_bridge {
 namespace {
 
-int const kProtocolVersion = 3;
+int const kProtocolVersion = 5;
+int const kSaveSettleMs = 20000;
 
 char const kRoot[] = "/tmp/knp-agent";
 char const kInbox[] = "/tmp/knp-agent/in";
@@ -424,7 +431,9 @@ private:
                 editorIsIdle_ = nullptr;
                 trace("agent-bridge: idle query unavailable");
             }
+            selection_.resolve(api_, iink);
         }
+        content_.resolve(api_, iink, iinknoteHandle);
         if (!resolvePinned(iinknoteHandle, kSwipePageSymbol,
                     kSwipePageVma, &swipePage_)
                 || !resolvePinned(iinknoteHandle, kScrollValueSymbol,
@@ -624,6 +633,14 @@ private:
         can.insert(QLatin1String("pages"),
             swipePage_ != nullptr && services_.pageInfo != nullptr);
         can.insert(QLatin1String("layers"), services_.listLayers != nullptr);
+        can.insert(QLatin1String("save"), services_.save != nullptr);
+        can.insert(QLatin1String("page_edit"),
+            services_.duplicatePage != nullptr
+            && services_.movePage != nullptr);
+        can.insert(QLatin1String("layer_delete"),
+            services_.deleteActiveLayer != nullptr);
+        can.insert(QLatin1String("layer_rename"),
+            services_.renameLayer != nullptr);
         can.insert(QLatin1String("backgrounds"),
             services_.setBackground != nullptr);
         can.insert(QLatin1String("add_image"),
@@ -632,6 +649,22 @@ private:
         can.insert(QLatin1String("notebook_template"),
             services_.notebookTemplateHooksReady != nullptr
             && services_.notebookTemplateHooksReady());
+        agent_content::Capabilities const conCap = content_.capabilities();
+        can.insert(QLatin1String("read_strokes"), conCap.readStrokes);
+        can.insert(QLatin1String("read_text"), conCap.exportText);
+        can.insert(QLatin1String("menu"), conCap.noteMenu);
+        can.insert(QLatin1String("close"),
+            conCap.close && services_.save != nullptr);
+        can.insert(QLatin1String("page_clear"), conCap.clearPage);
+        can.insert(QLatin1String("page_delete"), conCap.deletePage);
+        agent_selection::Capabilities const selCap = selection_.capabilities();
+        can.insert(QLatin1String("selection"), selCap.selection);
+        can.insert(QLatin1String("selection_transform"), selCap.transform);
+        can.insert(QLatin1String("selection_erase"), selCap.erase);
+        can.insert(QLatin1String("selection_copy_paste"), selCap.copyPaste);
+        can.insert(QLatin1String("selection_duplicate"), selCap.duplicate);
+        can.insert(QLatin1String("selection_style"), selCap.style);
+        can.insert(QLatin1String("selection_convert"), selCap.convert);
         if (services_.background && !job_.down) {
             status.insert(QLatin1String("background"),
                 services_.background(notebook));
@@ -647,8 +680,12 @@ private:
         status.insert(QLatin1String("can"), can);
         if (api_.widgetFilePath) {
             try {
-                status.insert(QLatin1String("file"),
-                    api_.widgetFilePath(notebook));
+                QString const path = api_.widgetFilePath(notebook);
+                status.insert(QLatin1String("file"), path);
+                // False after a failed engine save, which leaves the
+                // notebook as "<name>.nebo~" (2026-12-07).
+                status.insert(QLatin1String("file_present"),
+                    QFileInfo(path).isFile());
             } catch (...) {
             }
         }
@@ -773,6 +810,34 @@ private:
         }
         QJsonObject const request = document.object();
         QString const op = request.value(QLatin1String("op")).toString();
+        // Every stock save makes Nickel's separate iink process open the
+        // same notebook file a moment later, and a save that runs into it
+        // can fail and leave the file as "<name>.nebo~" (2026-12-07). So a
+        // request that edits pages or layers waits out the last save.
+        QString const act = request.value(QLatin1String("action")).toString();
+        bool const structural =
+            (op == QLatin1String("page") && !act.isEmpty())
+            || (op == QLatin1String("layer")
+                && (act == QLatin1String("add")
+                    || act == QLatin1String("delete")))
+            || op == QLatin1String("close");
+        bool const saves = structural || op == QLatin1String("save")
+            || op == QLatin1String("page")
+            || op == QLatin1String("background")
+            || op == QLatin1String("add_image");
+        if (structural && !job_.active && lastSaveMs_ >= 0) {
+            qint64 const since = saveClock_.elapsed() - lastSaveMs_;
+            if (since < kSaveSettleMs) {
+                replyError(id, "save-settling",
+                    QString::number(static_cast<int>(kSaveSettleMs - since)));
+                return;
+            }
+        }
+        if (saves && !job_.active) {
+            if (lastSaveMs_ < 0)
+                saveClock_.start();
+            lastSaveMs_ = saveClock_.elapsed();
+        }
         if (op == QLatin1String("status")) {
             replyOk(id);
         } else if (op == QLatin1String("cancel")) {
@@ -791,6 +856,11 @@ private:
         } else if (op == QLatin1String("undo")
                 || op == QLatin1String("redo")) {
             history(id, request, op == QLatin1String("undo"));
+        } else if (op == QLatin1String("save")) {
+            save(id);
+        } else if (op == QLatin1String("page")
+                && request.contains(QLatin1String("action"))) {
+            editPage(id, request);
         } else if (op == QLatin1String("page")) {
             turnPage(id, request);
         } else if (op == QLatin1String("layer")) {
@@ -799,6 +869,14 @@ private:
             background(id, request);
         } else if (op == QLatin1String("add_image")) {
             addImage(id, request);
+        } else if (op == QLatin1String("selection")) {
+            selection(id, request);
+        } else if (op == QLatin1String("read")) {
+            read(id, request);
+        } else if (op == QLatin1String("menu")) {
+            menu(id, request);
+        } else if (op == QLatin1String("close")) {
+            closeNotebook(id);
         } else {
             replyError(id, "unknown-op");
         }
@@ -1016,6 +1094,247 @@ private:
         replyOk(id, response);
     }
 
+    // {"op":"save"}: write the open notebook to its file now.
+    void save(QString const& id) {
+        QString reason;
+        QWidget* const notebook = openNotebook(&reason);
+        if (!notebook) {
+            replyError(id, "not-usable", reason);
+            return;
+        }
+        if (!services_.save) {
+            replyError(id, "unavailable", QLatin1String("save"));
+            return;
+        }
+        if (engineBusy(notebook)) {
+            replyError(id, "engine-busy");
+            return;
+        }
+        QString error;
+        trace(QLatin1String("agent-bridge: ") + id + QLatin1String(" save"));
+        if (!services_.save(notebook, &error)) {
+            replyError(id, "save-failed", error);
+            return;
+        }
+        replyOk(id);
+    }
+
+    // {"op":"page","action":"duplicate"}
+    // {"op":"page","action":"move","to":N} with N a page number from 1.
+    // Both act on the showing page through the plugin's page code, which
+    // saves, backs the notebook up, and then changes it.
+    void editPage(QString const& id, QJsonObject const& request) {
+        QString reason;
+        QWidget* const notebook = usableNotebook(&reason);
+        if (!notebook) {
+            replyError(id, "not-usable", reason);
+            return;
+        }
+        QString const action =
+            request.value(QLatin1String("action")).toString();
+        bool const destructive = action == QLatin1String("clear")
+            || action == QLatin1String("delete");
+        if (!destructive
+                && (!services_.duplicatePage || !services_.movePage)) {
+            replyError(id, "unavailable", QLatin1String("page-edit"));
+            return;
+        }
+        if (engineBusy(notebook)) {
+            replyError(id, "engine-busy");
+            return;
+        }
+        int index = -1;
+        int count = 0;
+        if (!pageInfo(notebook, &index, &count)) {
+            replyError(id, "unavailable", QLatin1String("pages"));
+            return;
+        }
+        if (destructive) {
+            destroyPage(id, request, notebook, index, count,
+                action == QLatin1String("delete"));
+            return;
+        }
+        QString error;
+        QJsonObject response;
+        response.insert(QLatin1String("from"), index + 1);
+        if (action == QLatin1String("duplicate")) {
+            trace(QLatin1String("agent-bridge: ") + id
+                + QLatin1String(" page duplicate ")
+                + QString::number(index + 1));
+            if (!services_.duplicatePage(notebook, &error)) {
+                replyError(id, "page-failed", error);
+                return;
+            }
+        } else if (action == QLatin1String("move")) {
+            int const target =
+                request.value(QLatin1String("to")).toInt(0) - 1;
+            if (target < 0 || target >= count) {
+                replyError(id, "no-such-page",
+                    QString::number(target + 1) + QLatin1String(" of ")
+                    + QString::number(count));
+                return;
+            }
+            trace(QLatin1String("agent-bridge: ") + id
+                + QLatin1String(" page move ") + QString::number(index + 1)
+                + QLatin1String(" -> ") + QString::number(target + 1));
+            if (!services_.movePage(notebook, target, &error)) {
+                replyError(id, "page-failed", error);
+                return;
+            }
+            response.insert(QLatin1String("to"), target + 1);
+        } else {
+            replyError(id, "bad-page-action");
+            return;
+        }
+        trace(QLatin1String("agent-bridge: ") + id
+            + QLatin1String(" page edit returned"));
+        replyOk(id, response);
+    }
+
+    // {"op":"page","action":"clear"|"delete","confirm":true}
+    // Destructive, so `confirm` must be true. The notebook is saved and
+    // backed up first, and the reply names the backup.
+    void destroyPage(QString const& id, QJsonObject const& request,
+            QWidget* notebook, int index, int count, bool deleting) {
+        agent_content::Capabilities const cap = content_.capabilities();
+        if (deleting ? !cap.deletePage : !cap.clearPage) {
+            replyError(id, "unavailable",
+                QLatin1String(deleting ? "page-delete" : "page-clear"));
+            return;
+        }
+        if (!request.value(QLatin1String("confirm")).toBool(false)) {
+            replyError(id, "confirm-required");
+            return;
+        }
+        if (deleting && count < 2) {
+            replyError(id, "last-page");
+            return;
+        }
+        int const inkBefore = inkStrokes(notebook);
+        trace(QLatin1String("agent-bridge: ") + id
+            + QLatin1String(deleting ? " page delete " : " page clear ")
+            + QString::number(index + 1) + QLatin1String(" of ")
+            + QString::number(count) + QLatin1String(" ink=")
+            + QString::number(inkBefore));
+        QString backupPath;
+        QString error;
+        bool const ok = deleting
+            ? content_.deletePage(
+                api_, notebook, pageBackupRoot(), &backupPath, &error)
+            : content_.clearPage(
+                api_, notebook, pageBackupRoot(), &backupPath, &error);
+        if (!ok) {
+            replyError(id, "page-failed", error);
+            return;
+        }
+        trace(QLatin1String("agent-bridge: ") + id
+            + QLatin1String(" page edit returned"));
+        QJsonObject response;
+        response.insert(QLatin1String("from"), index + 1);
+        response.insert(QLatin1String("backup"), backupPath);
+        if (inkBefore >= 0)
+            response.insert(QLatin1String("ink_before"), inkBefore);
+        replyOk(id, response);
+    }
+
+    struct ProbeContext {
+        Bridge* bridge;
+        QWidget* notebook;
+    };
+    static bool probeAnchors(void* context, std::vector<float>* anchors) {
+        ProbeContext* const c = static_cast<ProbeContext*>(context);
+        return c->bridge->content_.strokeAnchors(
+            c->bridge->api_, c->notebook,
+            c->bridge->inkStrokes(c->notebook), anchors);
+    }
+
+    // {"op":"read","what":"strokes"|"text"|"jiix", ...}: the showing page's
+    // content, read from the engine. Changes nothing.
+    void read(QString const& id, QJsonObject const& request) {
+        QString reason;
+        QWidget* const notebook = openNotebook(&reason);
+        if (!notebook) {
+            replyError(id, "not-usable", reason);
+            return;
+        }
+        if (engineBusy(notebook)) {
+            replyError(id, "engine-busy");
+            return;
+        }
+        QString const what =
+            request.value(QLatin1String("what")).toString();
+        QJsonObject response;
+        QString errorCode;
+        QString errorDetail;
+        bool ok = false;
+        if (what == QLatin1String("strokes")) {
+            ok = content_.readStrokes(
+                api_, notebook, pageRect(notebook).topLeft(),
+                inkStrokes(notebook), request,
+                &response, &errorCode, &errorDetail);
+        } else if (what == QLatin1String("text")
+                || what == QLatin1String("jiix")
+                || what == QLatin1String("html")
+                || what == QLatin1String("svg")) {
+            ok = content_.exportText(
+                api_, notebook, request,
+                &response, &errorCode, &errorDetail);
+        } else {
+            replyError(id, "bad-read");
+            return;
+        }
+        if (!ok) {
+            QByteArray const codeBytes = errorCode.toUtf8();
+            replyError(id,
+                codeBytes.isEmpty() ? "read-failed" : codeBytes.constData(),
+                errorDetail);
+            return;
+        }
+        replyOk(id, response);
+    }
+
+    // {"op":"menu","show":true|false}: the notebook's toolbar and scrubber.
+    void menu(QString const& id, QJsonObject const& request) {
+        QString reason;
+        QWidget* const notebook = usableNotebook(&reason);
+        if (!notebook) {
+            replyError(id, "not-usable", reason);
+            return;
+        }
+        if (!request.value(QLatin1String("show")).isBool()) {
+            replyError(id, "bad-menu");
+            return;
+        }
+        QString error;
+        if (!content_.setNoteMenu(notebook,
+                request.value(QLatin1String("show")).toBool(), &error)) {
+            replyError(id, "unavailable", error);
+            return;
+        }
+        replyOk(id);
+    }
+
+    // {"op":"close"}: save, then leave the notebook as its Back button does.
+    void closeNotebook(QString const& id) {
+        QString reason;
+        QWidget* const notebook = usableNotebook(&reason);
+        if (!notebook) {
+            replyError(id, "not-usable", reason);
+            return;
+        }
+        if (engineBusy(notebook)) {
+            replyError(id, "engine-busy");
+            return;
+        }
+        trace(QLatin1String("agent-bridge: ") + id + QLatin1String(" close"));
+        QString error;
+        if (!content_.close(api_, notebook, this, &error)) {
+            replyError(id, "unavailable", error);
+            return;
+        }
+        replyOk(id);
+    }
+
     // ---- layers ----------------------------------------------------------
 
     bool layersJson(QWidget* notebook, QJsonObject* response, QString* error,
@@ -1085,6 +1404,65 @@ private:
             }
             if (!services_.selectLayer(
                     notebook, layers.at(number - 1).id, &error)) {
+                replyError(id, "layer-failed", error);
+                return;
+            }
+        } else if (action == QLatin1String("rename")) {
+            QVector<Layer> layers;
+            QJsonObject before;
+            if (!services_.renameLayer) {
+                replyError(id, "unavailable", QLatin1String("layer-rename"));
+                return;
+            }
+            if (!layersJson(notebook, &before, &error, &layers)) {
+                replyError(id, "layer-failed", error);
+                return;
+            }
+            int const number = request.value(QLatin1String("layer")).toInt(0);
+            if (number < 1 || number > layers.size()) {
+                replyError(id, "no-such-layer",
+                    QString::number(number) + QLatin1String(" of ")
+                    + QString::number(layers.size()));
+                return;
+            }
+            if (!services_.renameLayer(
+                    notebook, layers.at(number - 1).id,
+                    request.value(QLatin1String("name")).toString(),
+                    &error)) {
+                replyError(id, "layer-failed", error);
+                return;
+            }
+        } else if (action == QLatin1String("delete")) {
+            // Deletes the ACTIVE added layer and all ink on it. The caller
+            // states the layer number it means and confirms; a mismatch or a
+            // missing confirmation changes nothing.
+            QVector<Layer> layers;
+            QJsonObject before;
+            if (!services_.deleteActiveLayer) {
+                replyError(id, "unavailable", QLatin1String("layer-delete"));
+                return;
+            }
+            if (!request.value(QLatin1String("confirm")).toBool(false)) {
+                replyError(id, "confirm-required");
+                return;
+            }
+            if (!layersJson(notebook, &before, &error, &layers)) {
+                replyError(id, "layer-failed", error);
+                return;
+            }
+            int const number = request.value(QLatin1String("layer")).toInt(0);
+            if (number < 2 || number > layers.size()
+                    || before.value(QLatin1String("active")).toInt(0)
+                        != number) {
+                replyError(id, "layer-not-active",
+                    QLatin1String("select the layer first; active=")
+                    + QString::number(
+                        before.value(QLatin1String("active")).toInt(0)));
+                return;
+            }
+            trace(QLatin1String("agent-bridge: ") + id
+                + QLatin1String(" layer delete ") + QString::number(number));
+            if (!services_.deleteActiveLayer(notebook, &error)) {
                 replyError(id, "layer-failed", error);
                 return;
             }
@@ -1333,6 +1711,65 @@ private:
         response.insert(QLatin1String("background"), imageId);
         response.insert(QLatin1String("notebook_template"), definedTemplate);
         response.insert(QLatin1String("propagated"), propagate);
+        replyOk(id, response);
+    }
+
+    // ---- programmatic selection & editing --------------------------------
+
+    // {"op":"selection","action":"inspect"|"select"|"clear"|"move"|"resize"|
+    //  "transform"|"delete"|"erase"|"copy"|"paste"|"duplicate"|"restyle"|
+    //  "convert", ...}
+    void selection(QString const& id, QJsonObject const& request) {
+        QString reason;
+        QWidget* const notebook = usableNotebook(&reason);
+        if (!notebook) {
+            replyError(id, "not-usable", reason);
+            return;
+        }
+        if (engineBusy(notebook)) {
+            replyError(id, "engine-busy");
+            return;
+        }
+        int const inkBefore = inkStrokes(notebook);
+        QPoint const origin = pageRect(notebook).topLeft();
+        QJsonObject response;
+        QString errorCode;
+        QString errorDetail;
+        ProbeContext probeContext = {this, notebook};
+        if (!selection_.execute(
+                api_, services_, notebook, origin, request,
+                &response, &errorCode, &errorDetail,
+                agent_selection::StrokeProbe(
+                    &Bridge::probeAnchors, &probeContext))) {
+            QByteArray const codeBytes = errorCode.toUtf8();
+            replyError(id,
+                codeBytes.isEmpty() ? "selection-failed" : codeBytes.constData(),
+                errorDetail);
+            return;
+        }
+        int const inkAfter = inkStrokes(notebook);
+        QString const selectionAction =
+            request.value(QLatin1String("action")).toString();
+        if ((selectionAction == QLatin1String("paste")
+                    || selectionAction == QLatin1String("duplicate"))
+                && inkBefore >= 0 && inkAfter >= 0) {
+            // The engine reports nothing; the stroke count is the evidence.
+            if (inkAfter <= inkBefore) {
+                replyError(id, "nothing-pasted");
+                return;
+            }
+            response.insert(QLatin1String("pasted_strokes"),
+                inkAfter - inkBefore);
+        }
+        if (inkBefore >= 0)
+            response.insert(QLatin1String("ink_before"), inkBefore);
+        if (inkAfter >= 0)
+            response.insert(QLatin1String("ink_after"), inkAfter);
+        trace(QLatin1String("agent-bridge: ") + id
+            + QLatin1String(" selection ")
+            + request.value(QLatin1String("action")).toString()
+            + QLatin1String(" ink=") + QString::number(inkBefore)
+            + QLatin1String("->") + QString::number(inkAfter));
         replyOk(id, response);
     }
 
@@ -1741,6 +2178,10 @@ private:
     FirmwareApi& api_;
     notebook_gestures::RuntimeState& notebooks_;
     Services services_;
+    agent_selection::Engine selection_;
+    agent_content::Engine content_;
+    QElapsedTimer saveClock_;
+    qint64 lastSaveMs_ = -1;
     PageInk pageInk_;
     InkStrokeCount inkStrokeCount_;
     EngineErrorDestructor engineErrorDestructor_;
@@ -1782,7 +2223,7 @@ void start(
             return;
         }
         state.bridge = bridge;
-        trace("agent-bridge: ready at /tmp/knp-agent protocol=3");
+        trace("agent-bridge: ready at /tmp/knp-agent protocol=5");
     } catch (...) {
         trace("agent-bridge: start threw; bridge unavailable");
     }

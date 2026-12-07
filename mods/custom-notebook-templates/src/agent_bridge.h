@@ -80,6 +80,18 @@ struct Services {
         QString const& id,
         bool propagate,
         QString* error);
+    // Writes the open notebook to its file now (the stock save).
+    bool (*save)(QObject* notebook, QString* error);
+    // The plugin's own page operations: a notebook backup, then the change.
+    bool (*duplicatePage)(QObject* notebook, QString* error);
+    bool (*movePage)(QObject* notebook, int targetIndex, QString* error);
+    // Deletes the active added layer and its ink, after a notebook backup.
+    bool (*deleteActiveLayer)(QObject* notebook, QString* error);
+    bool (*renameLayer)(
+        QObject* notebook,
+        QString const& id,
+        QString const& name,
+        QString* error);
 };
 
 // Idempotent. Never throws; a failure only leaves the bridge unavailable.

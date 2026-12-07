@@ -115,14 +115,26 @@ A `QFileSystemWatcher` on the inbox wakes the bridge on Nickel's GUI thread.
 {"op": "add_image", "id": "Agent_0123456789ab", "image": "<file name>",
  "fit": "contain", "box": [0, 0, 1404, 1872], "blend": "over",
  "replace": false, "propagate": false}
+{"op": "selection", "action": "select", "box": [100, 200, 400, 300], "show": false}
+{"op": "selection", "action": "move", "box": [100, 200, 400, 300], "dx": 200, "dy": -50}
+{"op": "selection", "action": "resize", "box": [100, 200, 400, 300], "scale": 1.5, "rotate": 15}
+{"op": "selection", "action": "delete", "layer": 2}
+{"op": "selection", "action": "copy", "box": [100, 200, 400, 300]}
+{"op": "selection", "action": "paste", "at": [700, 900]}
+{"op": "selection", "action": "duplicate", "box": [100, 200, 400, 300], "dx": 300, "dy": 0}
+{"op": "selection", "action": "restyle", "all": true, "style": "color: #000000;"}
+{"op": "selection", "action": "convert", "box": [100, 200, 400, 300], "state": "digital-edit"}
+{"op": "selection", "action": "clear"}
 {"op": "cancel"}
 ```
 
-Every reply has `ok`, and `status` with: `protocol` (3), `notebook`, `page`
+Every reply has `ok`, and `status` with: `protocol` (4), `notebook`, `page`
 (`x,y,w,h`), `page_label` ("78 OF 82"), `page_number`, `page_count`,
 `ink_strokes`, `engine_idle`, `background`, `notebook_template`,
 `base_template`, `can` (which of `ink_count`, `idle`, `pages`,
-`layers`, `backgrounds`, `add_image`, `notebook_template` this build and
+`layers`, `backgrounds`, `add_image`, `notebook_template`, `selection`,
+`selection_transform`, `selection_erase`, `selection_copy_paste`,
+`selection_duplicate`, `selection_style`, `selection_convert` this build and
 firmware offer), `file`, `active_tool`, `user_tool`, `eraser_tool`,
 `stylus_tool`, `last_stylus_tool`, `pen` and `highlighter` themes,
 `lasso_available`, `menu_open`, `busy`. Errors add `error` and `detail`.
@@ -158,6 +170,24 @@ firmware offer), `file`, `active_tool`, `user_tool`, `eraser_tool`,
   `"replace": true`) inside `box` (`[x, y, w, h]`, default full page), using
   `fit` (`contain`, `cover`, `stretch`) and `blend` (`over` or `multiply`).
   The result is written to
+  `.kobo/iink/custom-notebook-templates/backgrounds/Agent_<12 hex>.png` and
+  saved via `widgetSave`.
+- **`selection`** (`src/agent_selection.cc`) drives MyScript's `atk::core::Selection`
+  and `myscript::iink::EditorImpl` directly without simulating lasso strokes or
+  opening the selection popup menu. Coordinates are screen pixels, mapped to/from
+  model mm through `RendererImpl::getViewTransform()`. Selectors accept `box`
+  (`[x,y,w,h]`), `polygon` (`[[x,y],...]`), `circle` (`[cx,cy,r]`), `layer` (1-based
+  number, standalone or intersected with geometry), `all`, or `current`, with
+  `adjust_strokes` (default `true`) snapping to whole stroke boundaries. Actions:
+  `select`/`inspect` (read-only count + bbox; `show: true` highlights on screen),
+  `clear`, `move` (`dx/dy`, `to`, `center_to`), `resize`/`transform` (`scale`,
+  `sx/sy`, `to_box` with `keep_aspect`, `rotate`, `anchor`), `delete`/`erase`,
+  `copy`, `paste` (`at: [x,y]`, persists across pages), `duplicate` (direct
+  `atk::core::Page::paste` + optional transform inside an `atk::core::Transaction`),
+  `restyle` (`EditorImpl::applyStyle`), and `convert` (`EditorImpl::convert`).
+  All 23 `libiink.so` symbols are VMA-pinned and verified in
+  `scripts/verify-layer-abi.py`; all mutating actions refuse while `engine_idle` is
+  false.
   `.kobo/iink/custom-notebook-templates/backgrounds/<id>_condor.png` and
   registered in the renderer map (invisible in the paper picker, reloaded at
   startup). **`propagate` defaults to `false`**: before changing the showing
@@ -257,6 +287,136 @@ input lifts the bridge's pen immediately and ends the job (`interrupted`).
   notebooks checked this way (created-empty, large). The client hardcodes it
   and refuses to draw if the Kobo reports anything else.
 - `kobo-touch` taps work with the framebuffer at `rotate=1` (2026-12-01).
+
+## Direct engine requests
+
+Protocol 5 (`agent_content.cc`). Each request has its own `status.can` flag
+and stays off when its pinned symbols do not match.
+
+Run on the device on 2026-12-07 (build 518b4c2b, scratch notebook): every
+`can` flag was true; `read strokes` returned three test strokes at the exact
+pixels they were drawn at (so the points are in the renderer's model space);
+`read jiix`, `svg` and `html` returned content; `read text` on a Raw Content
+page came back `read-failed` ("export operation failed"), which is the
+engine's refusal; `menu show`/`hide` and `save` worked. **Not yet run:**
+`close`, `page clear`, `page delete`, and the protocol 4 page and layer
+edits. **Defect found:** `selection` `select` works, but `move` replied ok
+with `method: editor` and moved nothing (same box, same stroke points, same
+screen). Testing stopped there; the cause is not known.
+
+Second run the same day: `page duplicate` (15 → copy at 16) and `page move`
+(16 → 14) both replied ok. But from 17:07:04 Nickel logged
+`IInkNotePadWidget::save() "NO_SUCH_FILE: save2_"`, then `INVALID_STATE`, and
+the notebook file was left as `created-empty.nebo~` with no
+`created-empty.nebo`; Nickel's file scan then removed the volume from its
+library. `layer add` was refused ("notebook path could not be verified")
+because of that. The `~` file is a valid archive (74 entries; copy in
+`~/Backups/kobo/`). A Nickel file-system sync and the `iink` parser process
+started at 17:06:57, two seconds after the duplicate's backup; whether the
+duplicate's two saves raced with them is not established. Testing stopped;
+`close`, `page clear`, `page delete` and the layer edits remain unrun.
+
+Third run (17:15–17:24 device time), scratch notebook only. Repair that
+worked both times: leave the notebook with Back, `mv created-empty.nebo~
+created-empty.nebo` over SSH, reopen (all pages present).
+- Worked, file intact afterwards: plain stroke + `save` pairs, page turns,
+  `page duplicate`, `page move`, `layer add`, `layer rename`.
+- **Failed again:** `layer delete 2 --commit` on a page that had just been
+  duplicated and moved, with one stroke on the new layer. The plugin's
+  package save after the native delete threw ("notebook engine rejected
+  it"), and the file was again left as `.nebo~` with a `-files` folder.
+  Every later save logs `INVALID_STATE: save2_`.
+- The bridge's `save` replies ok even when the stock save logged an error:
+  it has no way to see the failure. It must check the file afterwards.
+- The first failure (17:07) was the stock save at the start of `page move`,
+  7 s after `page duplicate`, while Nickel's `iink` parser process was
+  loading the same file. Not reproduced with plain saves 3 to 10 s apart.
+- Still unrun: `close`, `page insert`, `page clear`, `page delete`.
+Cause, as far as it is established (`notes/private/save-failure-analysis.md`
+and the 18:09 run): the stock widget save ends by asking Nickel to re-read the
+file, and Nickel's separate `iink` parser process then opens the notebook
+while it is still open in the editor. A page or layer operation used to start
+with a widget save and save again milliseconds later; the parser logged
+"content package open error" in the same second as each failed operation.
+
+Fixed in build bd35ee26 (2026-12-07): those operations start with the
+package's own save (no parser wake-up) and end with one widget save; they
+refuse to start when a `.nebo~` is present; the bridge refuses page and layer
+edits for 20 s after any save it made (`save-settling`, the client waits);
+`save` fails when the file is missing afterwards and `status.file_present`
+reports it. With that build: insert, duplicate, move, duplicate, move, layer
+add, layer delete, page clear, two page deletes and `close` ran in a row
+with no failed save and no parser error.
+
+Selection, same build:
+- The engine acts on its own active selection. `move`, `resize`, `convert`,
+  `copy` and `duplicate` now set the selection and use the one the editor
+  hands back. A selection built by hand is silently ignored.
+- **A Basic page's ink is one group, and transforms move the whole group.**
+  A move of part of it is detected by comparing every stroke's end points,
+  undone, and refused with `partial-group`. `move --all` and `resize --all`
+  work. Nothing here moves part of a page's ink.
+- `restyle` and `delete` act on exactly the selected strokes.
+- `copy` and `paste` are stroke-exact, and `paste` puts the centre of the
+  copied box at the given point (checked with one and with two strokes). It
+  is confirmed by the stroke count (`nothing-pasted` otherwise).
+- **The bridge's own `duplicate` action is wrong with an offset** (it moved
+  the originals too). The client no longer calls it: `kobo-touch ink
+  duplicate`, and `ink move` of part of a group, do select, copy, (delete,)
+  paste, clear. Both were exact on the device. `--all` reports a
+  meaningless box, so the client takes the box from `read strokes`.
+- Ink on a deleted layer stays in the engine's stroke count and in
+  `read strokes`, and `copy --all` copies it.
+- After a failed `page move` the toolbar still showed the old page number
+  while the bridge reported the new one.
+
+```json
+{"op": "read", "what": "strokes", "detail": 8, "box": [x, y, w, h]}
+{"op": "read", "what": "text"}        // or "jiix" (+ "strokes": true), "html", "svg"
+{"op": "menu", "show": false}
+{"op": "close"}
+{"op": "page", "action": "clear", "confirm": true}    // or "delete"
+```
+
+- `read strokes` walks `Ink::getStrokeAt_` (0xba7fa4) up to the engine's own
+  stroke count, then `getSampleCount_` and `getPoints_`, and maps the points
+  with the renderer's view transform. It fails with `read-failed` when the
+  count is unknown or a stroke cannot be fetched; it never returns a short
+  list as if it were complete. `stroke_total` must equal `ink_strokes`.
+  Strokes of all layers come back; the engine gives no layer per stroke.
+- `read text|jiix|html|svg` calls `EditorImpl::export_` (0x43c744) for the
+  whole page with a parameter set from `EngineImpl::createParameterSet`
+  (used only when the engine's vtable slot 0x24 is that function). The
+  engine's temporary file is `/tmp/knp-agent/files/export.tmp`. Replies over
+  1 MiB are refused with `too-large`. A type the page does not offer comes
+  back as `read-failed`.
+- `menu` calls `IInkNotePad::showNoteMenu` / `hideNoteMenu`.
+- `close` saves, replies, and 150 ms later calls `IInkNotePad::quit`, the
+  Back button's slot, if the notebook is still the visible view.
+- `page clear` saves, backs the notebook up, then calls
+  `IInkNotePadWidget::clear` and `IInkNotePad::refresh`, which is what the
+  stock confirmation does. It does not save afterwards; the client waits
+  for `engine_idle` and sends `save`. `page delete` saves, backs up, and
+  calls `IInkNotePadWidget::deletePage`, which saves the package itself. A
+  one-page notebook is refused with `last-page`.
+- Inserting a page is client-side: Kobo keeps a blank page at the end, and
+  `page insert N` moves it to position N.
+
+Looked at and left out:
+
+- **Opening or creating a notebook.** The stock open path skips the
+  cloud-conflict check when called directly, and its addresses are known
+  only for 23852. Open a notebook with taps.
+- **`pointerEvents` stroke injection.** It bypasses the widget's handwriting
+  mode and waveform handling, and its use off the render thread is unproven.
+- **JIIX import and typed blocks.** The "add" action is unproven and
+  "replace" clears the page.
+- **Layer hide, reorder, merge; zoom.** The engine has no such functions.
+- **Move a selection to another layer.** One candidate function, unproven.
+- **PDF, PNG, DOCX export.** Needs the exporter object and the `iink`
+  process over D-Bus; use Kobo's export menu. A screenshot gives a PNG.
+- **A multi-finger "quinch" clears the page without asking.** Injected
+  touches stay single-finger.
 
 ## Not done
 

@@ -1247,7 +1247,15 @@ static bool addNotebookLayer(
 
     {
         perf::PhaseScope phase("widget-save-pre");
-        firmware.widgetSave(context->widget);
+        // The package's own save: the widget's save would wake Nickel's
+        // parser process, which then opens the file while this operation
+        // saves again (failed saves, 2026-12-07).
+        if (!context->package) {
+            if (error)
+                *error = QLatin1String("Layer operation failed: no package.");
+            return false;
+        }
+        firmware.packageSave(context->package.get());
     }
     QString backupPath;
     if (!cnt::page_io::backupNotebookPath(
@@ -1426,7 +1434,15 @@ static bool deleteActiveNotebookLayer(
 
     {
         perf::PhaseScope phase("widget-save-pre");
-        firmware.widgetSave(context->widget);
+        // The package's own save: the widget's save would wake Nickel's
+        // parser process, which then opens the file while this operation
+        // saves again (failed saves, 2026-12-07).
+        if (!context->package) {
+            if (error)
+                *error = QLatin1String("Layer operation failed: no package.");
+            return false;
+        }
+        firmware.packageSave(context->package.get());
     }
     QString backupPath;
     if (!cnt::page_io::backupNotebookPath(

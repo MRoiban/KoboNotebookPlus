@@ -9,6 +9,7 @@
 #include "templates.h"
 #include "plugin_runtime.h"
 
+#include <QFileInfo>
 #include <QObject>
 #include <QWidget>
 
@@ -196,13 +197,92 @@ bool setBackground(
     return true;
 }
 
+bool save(QObject* notebook, QString* error) {
+    FirmwareApi& firmware = firmwareApi();
+    if (!notebook || !firmware.widgetSave) {
+        *error = QLatin1String("Saving is not available.");
+        return false;
+    }
+    try {
+        firmware.widgetSave(notebook);
+    } catch (...) {
+        *error = QLatin1String("The notebook did not save.");
+        return false;
+    }
+    // The stock save reports nothing. A failed one leaves the notebook as
+    // "<name>.nebo~" with no "<name>.nebo".
+    try {
+        if (firmware.widgetFilePath
+                && !QFileInfo(firmware.widgetFilePath(notebook)).isFile()) {
+            *error = QLatin1String(
+                "The notebook file is missing after the save.");
+            return false;
+        }
+    } catch (...) {
+    }
+    return true;
+}
+
+bool duplicatePage(QObject* notebook, QString* error) {
+    if (!pluginState().pages.hooksReady) {
+        *error = QLatin1String("Page operations are not available.");
+        return false;
+    }
+    try {
+        return pages::duplicateCurrentPage(
+            firmwareApi(), coverState(), notebook, maximumNotebookPages(),
+            pageBackupRoot(), error);
+    } catch (...) {
+        *error = QLatin1String("Page not duplicated: notebook engine error.");
+        return false;
+    }
+}
+
+bool movePage(QObject* notebook, int targetIndex, QString* error) {
+    if (!pluginState().pages.hooksReady) {
+        *error = QLatin1String("Page operations are not available.");
+        return false;
+    }
+    try {
+        return pages::reorderCurrentPage(
+            firmwareApi(), coverState(), notebook, targetIndex,
+            maximumNotebookPages(), pageBackupRoot(), error);
+    } catch (...) {
+        *error = QLatin1String("Page not moved: notebook engine error.");
+        return false;
+    }
+}
+
+bool deleteActiveLayer(QObject* notebook, QString* error) {
+    if (!layerState().hooksReady) {
+        *error = QLatin1String("Layers are not available on this firmware.");
+        return false;
+    }
+    return layers_menu::deleteActiveLayerQuietly(
+        layerDependencies(), notebook, error);
+}
+
+bool renameLayer(
+        QObject* notebook,
+        QString const& id,
+        QString const& name,
+        QString* error) {
+    if (!layerState().hooksReady) {
+        *error = QLatin1String("Layers are not available on this firmware.");
+        return false;
+    }
+    return layers_menu::renameLayerQuietly(
+        layerDependencies(), notebook, id, name, error);
+}
+
 } // namespace
 
 Services pluginServices() {
     Services const services = {
         pageInfo, listLayers, addLayer, selectLayer,
         background, notebookTemplate, cleanBaseTemplate,
-        notebookTemplateHooksReady, backgroundIds, installImage, setBackground};
+        notebookTemplateHooksReady, backgroundIds, installImage, setBackground,
+        save, duplicatePage, movePage, deleteActiveLayer, renameLayer};
     return services;
 }
 

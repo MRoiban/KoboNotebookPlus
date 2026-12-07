@@ -37,8 +37,10 @@ void showPopup(Dependencies dependencies, QObject* controller);
 // The popup's operations for a caller with nobody at the screen (the agent
 // bridge). Failures come back in `error`; nothing is shown on the Kobo.
 // `controller` may be the notebook widget itself. Layers are listed bottom
-// to top, the page's own layer ("Layer 1") first. There is no quiet delete:
-// deleting a layer needs the user's confirmation.
+// to top, the page's own layer ("Layer 1") first. The quiet delete skips the
+// on-screen question, so its caller must have the user's go-ahead already
+// (the agent bridge requires `"confirm": true`); the notebook backup is still
+// made first.
 bool listLayers(
     Dependencies dependencies,
     QObject* controller,
@@ -53,6 +55,18 @@ bool selectLayerQuietly(
     Dependencies dependencies,
     QObject* controller,
     QString const& id,
+    QString* error);
+
+bool deleteActiveLayerQuietly(
+    Dependencies dependencies,
+    QObject* controller,
+    QString* error);
+// Renames an added layer in the plugin's own layer record. No ink changes.
+bool renameLayerQuietly(
+    Dependencies dependencies,
+    QObject* controller,
+    QString const& id,
+    QString const& name,
     QString* error);
 
 } // namespace layers_menu
