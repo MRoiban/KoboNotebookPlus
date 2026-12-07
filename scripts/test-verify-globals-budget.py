@@ -286,7 +286,7 @@ class RepositoryGlobalsBudgetTests(unittest.TestCase):
         self.assertEqual(promoted.count("mutex"), 0)
         # Versioned artifact-cache tags, gesture settle constants, export-name
         # bounds, and notebook-open labels are immutable POD/string data only.
-        self.assertEqual(promoted.count("immutable"), 212)
+        self.assertEqual(promoted.count("immutable"), 213)
         self.assertEqual(
             {
                 (declaration.path.name, declaration.name)
@@ -404,6 +404,7 @@ class RepositoryGlobalsBudgetTests(unittest.TestCase):
                 ("notebook_gestures.cc", "kLassoToggleRegion"),
                 ("notebook_gestures.cc", "kEraserTypeRegion"),
                 ("agent_bridge.cc", "kProtocolVersion"),
+                ("agent_bridge.cc", "kSaveSettleMs"),
                 ("agent_bridge.cc", "kRoot"),
                 ("agent_bridge.cc", "kInbox"),
                 ("agent_bridge.cc", "kOutbox"),
@@ -530,7 +531,7 @@ class RepositoryGlobalsBudgetTests(unittest.TestCase):
             result.stdout,
         )
         self.assertIn(
-            "promoted-TU immutable namespace objects: 212",
+            "promoted-TU immutable namespace objects: 213",
             result.stdout,
         )
         self.assertIn("Globals budget verified", result.stdout)

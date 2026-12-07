@@ -51,6 +51,7 @@ namespace agent_bridge {
 namespace {
 
 int const kProtocolVersion = 5;
+int const kSaveSettleMs = 20000;
 
 char const kRoot[] = "/tmp/knp-agent";
 char const kInbox[] = "/tmp/knp-agent/in";
@@ -809,6 +810,34 @@ private:
         }
         QJsonObject const request = document.object();
         QString const op = request.value(QLatin1String("op")).toString();
+        // Every stock save makes Nickel's separate iink process open the
+        // same notebook file a moment later, and a save that runs into it
+        // can fail and leave the file as "<name>.nebo~" (2026-12-07). So a
+        // request that edits pages or layers waits out the last save.
+        QString const act = request.value(QLatin1String("action")).toString();
+        bool const structural =
+            (op == QLatin1String("page") && !act.isEmpty())
+            || (op == QLatin1String("layer")
+                && (act == QLatin1String("add")
+                    || act == QLatin1String("delete")))
+            || op == QLatin1String("close");
+        bool const saves = structural || op == QLatin1String("save")
+            || op == QLatin1String("page")
+            || op == QLatin1String("background")
+            || op == QLatin1String("add_image");
+        if (structural && !job_.active && lastSaveMs_ >= 0) {
+            qint64 const since = saveClock_.elapsed() - lastSaveMs_;
+            if (since < kSaveSettleMs) {
+                replyError(id, "save-settling",
+                    QString::number(static_cast<int>(kSaveSettleMs - since)));
+                return;
+            }
+        }
+        if (saves && !job_.active) {
+            if (lastSaveMs_ < 0)
+                saveClock_.start();
+            lastSaveMs_ = saveClock_.elapsed();
+        }
         if (op == QLatin1String("status")) {
             replyOk(id);
         } else if (op == QLatin1String("cancel")) {
@@ -2138,6 +2167,8 @@ private:
     Services services_;
     agent_selection::Engine selection_;
     agent_content::Engine content_;
+    QElapsedTimer saveClock_;
+    qint64 lastSaveMs_ = -1;
     PageInk pageInk_;
     InkStrokeCount inkStrokeCount_;
     EngineErrorDestructor engineErrorDestructor_;

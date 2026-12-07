@@ -147,6 +147,13 @@ bool backupNotebookPath(
             + QLatin1String(": notebook path could not be verified.");
         return false;
     }
+    // A failed engine save leaves "<name>.nebo~" behind. Nothing may be
+    // changed in that state; the notebook has to be closed and repaired.
+    if (QFileInfo(sourcePath + QLatin1Char('~')).exists()) {
+        *error = operation + QLatin1String(
+            ": the last save did not finish (a .nebo~ file is present).");
+        return false;
+    }
 
     perf::note("notebook-bytes", source.size());
 
