@@ -1,5 +1,6 @@
 #include "agent_bridge.h"
 
+#include "agent_selection.h"
 #include "firmware_api.h"
 #include "firmware_resolver.h"
 #include "notebook_gestures.h"
@@ -44,7 +45,7 @@ namespace cnt {
 namespace agent_bridge {
 namespace {
 
-int const kProtocolVersion = 3;
+int const kProtocolVersion = 4;
 
 char const kRoot[] = "/tmp/knp-agent";
 char const kInbox[] = "/tmp/knp-agent/in";
@@ -424,6 +425,7 @@ private:
                 editorIsIdle_ = nullptr;
                 trace("agent-bridge: idle query unavailable");
             }
+            selection_.resolve(api_, iink);
         }
         if (!resolvePinned(iinknoteHandle, kSwipePageSymbol,
                     kSwipePageVma, &swipePage_)
@@ -632,6 +634,14 @@ private:
         can.insert(QLatin1String("notebook_template"),
             services_.notebookTemplateHooksReady != nullptr
             && services_.notebookTemplateHooksReady());
+        agent_selection::Capabilities const selCap = selection_.capabilities();
+        can.insert(QLatin1String("selection"), selCap.selection);
+        can.insert(QLatin1String("selection_transform"), selCap.transform);
+        can.insert(QLatin1String("selection_erase"), selCap.erase);
+        can.insert(QLatin1String("selection_copy_paste"), selCap.copyPaste);
+        can.insert(QLatin1String("selection_duplicate"), selCap.duplicate);
+        can.insert(QLatin1String("selection_style"), selCap.style);
+        can.insert(QLatin1String("selection_convert"), selCap.convert);
         if (services_.background && !job_.down) {
             status.insert(QLatin1String("background"),
                 services_.background(notebook));
@@ -799,6 +809,8 @@ private:
             background(id, request);
         } else if (op == QLatin1String("add_image")) {
             addImage(id, request);
+        } else if (op == QLatin1String("selection")) {
+            selection(id, request);
         } else {
             replyError(id, "unknown-op");
         }
@@ -1336,6 +1348,49 @@ private:
         replyOk(id, response);
     }
 
+    // ---- programmatic selection & editing --------------------------------
+
+    // {"op":"selection","action":"inspect"|"select"|"clear"|"move"|"resize"|
+    //  "transform"|"delete"|"erase"|"copy"|"paste"|"duplicate"|"restyle"|
+    //  "convert", ...}
+    void selection(QString const& id, QJsonObject const& request) {
+        QString reason;
+        QWidget* const notebook = usableNotebook(&reason);
+        if (!notebook) {
+            replyError(id, "not-usable", reason);
+            return;
+        }
+        if (engineBusy(notebook)) {
+            replyError(id, "engine-busy");
+            return;
+        }
+        int const inkBefore = inkStrokes(notebook);
+        QPoint const origin = pageRect(notebook).topLeft();
+        QJsonObject response;
+        QString errorCode;
+        QString errorDetail;
+        if (!selection_.execute(
+                api_, services_, notebook, origin, request,
+                &response, &errorCode, &errorDetail)) {
+            QByteArray const codeBytes = errorCode.toUtf8();
+            replyError(id,
+                codeBytes.isEmpty() ? "selection-failed" : codeBytes.constData(),
+                errorDetail);
+            return;
+        }
+        int const inkAfter = inkStrokes(notebook);
+        if (inkBefore >= 0)
+            response.insert(QLatin1String("ink_before"), inkBefore);
+        if (inkAfter >= 0)
+            response.insert(QLatin1String("ink_after"), inkAfter);
+        trace(QLatin1String("agent-bridge: ") + id
+            + QLatin1String(" selection ")
+            + request.value(QLatin1String("action")).toString()
+            + QLatin1String(" ink=") + QString::number(inkBefore)
+            + QLatin1String("->") + QString::number(inkAfter));
+        replyOk(id, response);
+    }
+
     // ---- strokes ---------------------------------------------------------
 
     // True when a stroke begun now would use `expectedTool`. Mirrors
@@ -1741,6 +1796,7 @@ private:
     FirmwareApi& api_;
     notebook_gestures::RuntimeState& notebooks_;
     Services services_;
+    agent_selection::Engine selection_;
     PageInk pageInk_;
     InkStrokeCount inkStrokeCount_;
     EngineErrorDestructor engineErrorDestructor_;
@@ -1782,7 +1838,7 @@ void start(
             return;
         }
         state.bridge = bridge;
-        trace("agent-bridge: ready at /tmp/knp-agent protocol=3");
+        trace("agent-bridge: ready at /tmp/knp-agent protocol=4");
     } catch (...) {
         trace("agent-bridge: start threw; bridge unavailable");
     }

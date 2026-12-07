@@ -115,14 +115,26 @@ A `QFileSystemWatcher` on the inbox wakes the bridge on Nickel's GUI thread.
 {"op": "add_image", "id": "Agent_0123456789ab", "image": "<file name>",
  "fit": "contain", "box": [0, 0, 1404, 1872], "blend": "over",
  "replace": false, "propagate": false}
+{"op": "selection", "action": "select", "box": [100, 200, 400, 300], "show": false}
+{"op": "selection", "action": "move", "box": [100, 200, 400, 300], "dx": 200, "dy": -50}
+{"op": "selection", "action": "resize", "box": [100, 200, 400, 300], "scale": 1.5, "rotate": 15}
+{"op": "selection", "action": "delete", "layer": 2}
+{"op": "selection", "action": "copy", "box": [100, 200, 400, 300]}
+{"op": "selection", "action": "paste", "at": [700, 900]}
+{"op": "selection", "action": "duplicate", "box": [100, 200, 400, 300], "dx": 300, "dy": 0}
+{"op": "selection", "action": "restyle", "all": true, "style": "color: #000000;"}
+{"op": "selection", "action": "convert", "box": [100, 200, 400, 300], "state": "digital-edit"}
+{"op": "selection", "action": "clear"}
 {"op": "cancel"}
 ```
 
-Every reply has `ok`, and `status` with: `protocol` (3), `notebook`, `page`
+Every reply has `ok`, and `status` with: `protocol` (4), `notebook`, `page`
 (`x,y,w,h`), `page_label` ("78 OF 82"), `page_number`, `page_count`,
 `ink_strokes`, `engine_idle`, `background`, `notebook_template`,
 `base_template`, `can` (which of `ink_count`, `idle`, `pages`,
-`layers`, `backgrounds`, `add_image`, `notebook_template` this build and
+`layers`, `backgrounds`, `add_image`, `notebook_template`, `selection`,
+`selection_transform`, `selection_erase`, `selection_copy_paste`,
+`selection_duplicate`, `selection_style`, `selection_convert` this build and
 firmware offer), `file`, `active_tool`, `user_tool`, `eraser_tool`,
 `stylus_tool`, `last_stylus_tool`, `pen` and `highlighter` themes,
 `lasso_available`, `menu_open`, `busy`. Errors add `error` and `detail`.
@@ -158,6 +170,24 @@ firmware offer), `file`, `active_tool`, `user_tool`, `eraser_tool`,
   `"replace": true`) inside `box` (`[x, y, w, h]`, default full page), using
   `fit` (`contain`, `cover`, `stretch`) and `blend` (`over` or `multiply`).
   The result is written to
+  `.kobo/iink/custom-notebook-templates/backgrounds/Agent_<12 hex>.png` and
+  saved via `widgetSave`.
+- **`selection`** (`src/agent_selection.cc`) drives MyScript's `atk::core::Selection`
+  and `myscript::iink::EditorImpl` directly without simulating lasso strokes or
+  opening the selection popup menu. Coordinates are screen pixels, mapped to/from
+  model mm through `RendererImpl::getViewTransform()`. Selectors accept `box`
+  (`[x,y,w,h]`), `polygon` (`[[x,y],...]`), `circle` (`[cx,cy,r]`), `layer` (1-based
+  number, standalone or intersected with geometry), `all`, or `current`, with
+  `adjust_strokes` (default `true`) snapping to whole stroke boundaries. Actions:
+  `select`/`inspect` (read-only count + bbox; `show: true` highlights on screen),
+  `clear`, `move` (`dx/dy`, `to`, `center_to`), `resize`/`transform` (`scale`,
+  `sx/sy`, `to_box` with `keep_aspect`, `rotate`, `anchor`), `delete`/`erase`,
+  `copy`, `paste` (`at: [x,y]`, persists across pages), `duplicate` (direct
+  `atk::core::Page::paste` + optional transform inside an `atk::core::Transaction`),
+  `restyle` (`EditorImpl::applyStyle`), and `convert` (`EditorImpl::convert`).
+  All 23 `libiink.so` symbols are VMA-pinned and verified in
+  `scripts/verify-layer-abi.py`; all mutating actions refuse while `engine_idle` is
+  false.
   `.kobo/iink/custom-notebook-templates/backgrounds/<id>_condor.png` and
   registered in the renderer map (invisible in the paper picker, reloaded at
   startup). **`propagate` defaults to `false`**: before changing the showing

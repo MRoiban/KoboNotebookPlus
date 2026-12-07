@@ -211,7 +211,7 @@ inactivity. Injected taps probably reset that timer (not yet verified). Keep it 
   and also checks that the `nickel_pins.cc` column matches the library. A new
   firmware needs a new profile there and a new column in `nickel_pins.cc`.
 - Run `make -C mods/custom-notebook-templates check` before every deploy.
-- **Agent bridge:** it logs `agent-bridge: ready at /tmp/knp-agent protocol=3`
+- **Agent bridge:** it logs `agent-bridge: ready at /tmp/knp-agent protocol=4`
   to the status file when it starts. Measure with the notebook's own stroke
   count (`ink_strokes` in every reply, `kobo-touch ink bench`), not with
   screenshots. Never turn pages, change layers or undo while `engine_idle` is
