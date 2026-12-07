@@ -67,6 +67,8 @@ uintptr_t const kWidgetDeletePageVma = 0x63dd4;
 
 enum Limits {
     kMimeText = 0x1,
+    kMimeHtml = 0x2,
+    kMimeSvg = 0x40,
     kMimeJiix = 0x80,
     kMaximumStrokes = 20000,
     kMaximumSamplesPerStroke = 20000,
@@ -278,6 +280,11 @@ bool Engine::readStrokes(
         *errorCode = QLatin1String("not-usable");
         return false;
     }
+    if (strokeCount < 0) {
+        *errorCode = QLatin1String("read-failed");
+        *errorDetail = QLatin1String("stroke count unavailable");
+        return false;
+    }
     try {
         SharedPart const part = api.editorGetPart(editor);
         SharedRenderer const renderer = api.editorGetRenderer(editor);
@@ -303,6 +310,7 @@ bool Engine::readStrokes(
         std::vector<InkPoint> points;
         int returnedPoints = 0;
         int total = 0;
+        int unreadable = 0;
         bool truncated = false;
         // The count comes from the engine, so no index past the end is asked.
         int const limit = strokeCount < kMaximumStrokes
@@ -316,8 +324,13 @@ bool Engine::readStrokes(
             stroke.reference[0] = got.handle;
             stroke.constructed = gotOk;
             engineErrorDtor_(got.error);
-            if (!gotOk)
-                break;
+            if (!gotOk) {
+                *errorCode = QLatin1String("read-failed");
+                *errorDetail = QLatin1String("stroke ")
+                    + QString::number(index) + QLatin1String(" of ")
+                    + QString::number(strokeCount);
+                return false;
+            }
             ++total;
 
             ExpectedInt count;
@@ -326,8 +339,11 @@ bool Engine::readStrokes(
             bool const countOk = count.ok != 0;
             int const samples = count.value;
             engineErrorDtor_(count.error);
-            if (!countOk || samples < 1 || samples > kMaximumSamplesPerStroke)
+            if (!countOk || samples < 1
+                    || samples > kMaximumSamplesPerStroke) {
+                ++unreadable;
                 continue;
+            }
 
             points.resize(static_cast<size_t>(samples));
             ExpectedVoid read;
@@ -335,8 +351,10 @@ bool Engine::readStrokes(
             strokePoints_(&read, stroke.reference, 0, samples, points.data());
             bool const readOk = read.ok != 0;
             engineErrorDtor_(read.error);
-            if (!readOk)
+            if (!readOk) {
+                ++unreadable;
                 continue;
+            }
 
             double minX = 0, minY = 0, maxX = 0, maxY = 0;
             std::vector<double> screen(static_cast<size_t>(samples) * 2);
@@ -388,6 +406,9 @@ bool Engine::readStrokes(
             strokes.append(entry);
         }
         response->insert(QLatin1String("stroke_total"), total);
+        response->insert(QLatin1String("ink_strokes"), strokeCount);
+        if (unreadable > 0)
+            response->insert(QLatin1String("strokes_unreadable"), unreadable);
         if (strokeCount > limit)
             response->insert(QLatin1String("strokes_truncated"), true);
         response->insert(QLatin1String("strokes"), strokes);
@@ -416,7 +437,10 @@ bool Engine::exportText(
         return false;
     }
     QString const what = request.value(QLatin1String("what")).toString();
-    int const mime = what == QLatin1String("jiix") ? kMimeJiix : kMimeText;
+    // The engine refuses (throws) a type the page's content does not offer.
+    int const mime = what == QLatin1String("jiix") ? kMimeJiix
+        : what == QLatin1String("html") ? kMimeHtml
+        : what == QLatin1String("svg") ? kMimeSvg : kMimeText;
     void* const editor = notebook_widget::notePadEditor(notebook);
     if (!editor) {
         *errorCode = QLatin1String("not-usable");
@@ -588,7 +612,8 @@ bool Engine::clearPage(
         QWidget* const notePad = notePadOf(notebook);
         if (notePad && notePadRefresh_)
             notePadRefresh_(notePad);
-        api.widgetSave(notebook);
+        // Not saved here: the engine may still be working on the clear. The
+        // client waits for it to go idle and then sends "save".
         return true;
     } catch (...) {
         *errorDetail = QLatin1String("clear threw");

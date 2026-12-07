@@ -47,7 +47,7 @@ namespace cnt {
 namespace agent_bridge {
 namespace {
 
-int const kProtocolVersion = 4;
+int const kProtocolVersion = 5;
 
 char const kRoot[] = "/tmp/knp-agent";
 char const kInbox[] = "/tmp/knp-agent/in";
@@ -1226,7 +1226,9 @@ private:
                 inkStrokes(notebook), request,
                 &response, &errorCode, &errorDetail);
         } else if (what == QLatin1String("text")
-                || what == QLatin1String("jiix")) {
+                || what == QLatin1String("jiix")
+                || what == QLatin1String("html")
+                || what == QLatin1String("svg")) {
             ok = content_.exportText(
                 api_, notebook, request,
                 &response, &errorCode, &errorDetail);
@@ -2156,7 +2158,7 @@ void start(
             return;
         }
         state.bridge = bridge;
-        trace("agent-bridge: ready at /tmp/knp-agent protocol=4");
+        trace("agent-bridge: ready at /tmp/knp-agent protocol=5");
     } catch (...) {
         trace("agent-bridge: start threw; bridge unavailable");
     }
