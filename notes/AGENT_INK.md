@@ -357,9 +357,14 @@ Selection, same build:
   undone, and refused with `partial-group`. `move --all` and `resize --all`
   work. Nothing here moves part of a page's ink.
 - `restyle` and `delete` act on exactly the selected strokes.
-- `paste` works and is confirmed by the stroke count (`nothing-pasted`
-  otherwise). **`duplicate` with an offset is wrong:** it moved the originals
-  too and put copies partly off the page. `--all` reports a meaningless box.
+- `copy` and `paste` are stroke-exact, and `paste` puts the centre of the
+  copied box at the given point (checked with one and with two strokes). It
+  is confirmed by the stroke count (`nothing-pasted` otherwise).
+- **The bridge's own `duplicate` action is wrong with an offset** (it moved
+  the originals too). The client no longer calls it: `kobo-touch ink
+  duplicate`, and `ink move` of part of a group, do select, copy, (delete,)
+  paste, clear. Both were exact on the device. `--all` reports a
+  meaningless box, so the client takes the box from `read strokes`.
 - Ink on a deleted layer stays in the engine's stroke count and in
   `read strokes`, and `copy --all` copies it.
 - After a failed `page move` the toolbar still showed the old page number
