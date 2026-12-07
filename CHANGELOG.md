@@ -28,9 +28,16 @@ All notable changes to KoboNotebookPlus will be documented in this file.
   or SVG export. `menu` shows or hides the toolbar. `close` saves and leaves
   the notebook as the Back button does. `page` with `action` `clear` or
   `delete` erases or removes the showing page; both need `confirm`, and both
-  back the notebook up first. On the device so far: reading (strokes, JIIX, SVG, HTML),
-  `menu`, `save` and `selection select` work; `selection move` reports
-  success but moves nothing; the rest is not yet run.
+  back the notebook up first. Run on the device on 2026-12-07; see
+  `notes/AGENT_INK.md` for what works and what does not (`duplicate` with an
+  offset is wrong; moves apply to a page's whole ink group).
+
+### Fixed
+
+- Page duplicate/move and layer add/delete could fail their save and leave
+  the notebook as `NAME.nebo~`: their first save woke Nickel's parser
+  process, which then held the file during the second save. They now start
+  with the package's own save, and refuse to run when a `.nebo~` is present.
 
 ## [0.0.4-alpha] - 2026-12-02
 

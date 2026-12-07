@@ -332,7 +332,38 @@ created-empty.nebo` over SSH, reopen (all pages present).
   7 s after `page duplicate`, while Nickel's `iink` parser process was
   loading the same file. Not reproduced with plain saves 3 to 10 s apart.
 - Still unrun: `close`, `page insert`, `page clear`, `page delete`.
-Cause not known; see `notes/private/save-failure-analysis.md` when written.
+Cause, as far as it is established (`notes/private/save-failure-analysis.md`
+and the 18:09 run): the stock widget save ends by asking Nickel to re-read the
+file, and Nickel's separate `iink` parser process then opens the notebook
+while it is still open in the editor. A page or layer operation used to start
+with a widget save and save again milliseconds later; the parser logged
+"content package open error" in the same second as each failed operation.
+
+Fixed in build bd35ee26 (2026-12-07): those operations start with the
+package's own save (no parser wake-up) and end with one widget save; they
+refuse to start when a `.nebo~` is present; the bridge refuses page and layer
+edits for 20 s after any save it made (`save-settling`, the client waits);
+`save` fails when the file is missing afterwards and `status.file_present`
+reports it. With that build: insert, duplicate, move, duplicate, move, layer
+add, layer delete, page clear, two page deletes and `close` ran in a row
+with no failed save and no parser error.
+
+Selection, same build:
+- The engine acts on its own active selection. `move`, `resize`, `convert`,
+  `copy` and `duplicate` now set the selection and use the one the editor
+  hands back. A selection built by hand is silently ignored.
+- **A Basic page's ink is one group, and transforms move the whole group.**
+  A move of part of it is detected by comparing every stroke's end points,
+  undone, and refused with `partial-group`. `move --all` and `resize --all`
+  work. Nothing here moves part of a page's ink.
+- `restyle` and `delete` act on exactly the selected strokes.
+- `paste` works and is confirmed by the stroke count (`nothing-pasted`
+  otherwise). **`duplicate` with an offset is wrong:** it moved the originals
+  too and put copies partly off the page. `--all` reports a meaningless box.
+- Ink on a deleted layer stays in the engine's stroke count and in
+  `read strokes`, and `copy --all` copies it.
+- After a failed `page move` the toolbar still showed the old page number
+  while the bridge reported the new one.
 
 ```json
 {"op": "read", "what": "strokes", "detail": 8, "box": [x, y, w, h]}
