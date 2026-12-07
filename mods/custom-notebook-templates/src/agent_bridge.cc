@@ -1748,6 +1748,19 @@ private:
             return;
         }
         int const inkAfter = inkStrokes(notebook);
+        QString const selectionAction =
+            request.value(QLatin1String("action")).toString();
+        if ((selectionAction == QLatin1String("paste")
+                    || selectionAction == QLatin1String("duplicate"))
+                && inkBefore >= 0 && inkAfter >= 0) {
+            // The engine reports nothing; the stroke count is the evidence.
+            if (inkAfter <= inkBefore) {
+                replyError(id, "nothing-pasted");
+                return;
+            }
+            response.insert(QLatin1String("pasted_strokes"),
+                inkAfter - inkBefore);
+        }
         if (inkBefore >= 0)
             response.insert(QLatin1String("ink_before"), inkBefore);
         if (inkAfter >= 0)

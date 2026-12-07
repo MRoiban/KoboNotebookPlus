@@ -1388,7 +1388,22 @@ bool Engine::execute(
             return false;
         }
         try {
-            impl_->editorCopy(editor, contentSel);
+            // Copy works on the active selection's content, like transform.
+            SharedContentSelection active = contentSel;
+            if (!usedCurrent) {
+                impl_->editorSetSelection(editor, contentSel);
+                active = impl_->editorGetSelection(editor);
+            }
+            if (!active) {
+                *errorCode = QLatin1String("copy-failed");
+                *errorDetail = QLatin1String(
+                    "the notebook did not adopt the selection");
+                return false;
+            }
+            impl_->editorCopy(editor, active);
+            if (!usedCurrent)
+                impl_->editorSetSelection(editor, SharedContentSelection());
+            refreshNotebook(api, notebook);
             response->insert(QLatin1String("copied"), true);
             return true;
         } catch (...) {
@@ -1578,7 +1593,15 @@ bool Engine::execute(
         // selection, paste it at the original's centre, then move the pasted
         // ink (which the editor leaves selected) to where it was asked for.
         try {
-            impl_->editorCopy(editor, contentSel);
+            impl_->editorSetSelection(editor, contentSel);
+            SharedContentSelection const active =
+                impl_->editorGetSelection(editor);
+            if (!active) {
+                *errorCode = QLatin1String("duplicate-failed");
+                *errorDetail = QLatin1String("selection not adopted");
+                return false;
+            }
+            impl_->editorCopy(editor, active);
         } catch (...) {
             *errorCode = QLatin1String("duplicate-failed");
             *errorDetail = QLatin1String("copy");

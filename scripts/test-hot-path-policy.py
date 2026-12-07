@@ -389,11 +389,19 @@ class HotPathPolicyTests(unittest.TestCase):
             "bool duplicateCurrentPage(",
         ):
             operation = function_body(pages, signature)
+            # The first save goes through the package only: the widget's
+            # save wakes Nickel's parser process, which then holds the file
+            # while the operation saves again (failed saves, 2026-12-07).
             self.assertEqual(operation.count("firmware.widgetSave(widget)"),
-                             3 if "duplicateCurrentPage" in signature else 2)
+                             2 if "duplicateCurrentPage" in signature else 1)
+            self.assertEqual(operation.count("savePackageOf(firmware, widget)"), 1)
             self.assertLess(
-                operation.index("firmware.widgetSave(widget)"),
+                operation.index("savePackageOf(firmware, widget)"),
                 operation.index("loadPageContext("),
+            )
+            self.assertLess(
+                operation.index("page_io::backupNotebookPath("),
+                operation.index("firmware.widgetSave(widget)"),
             )
             self.assertLess(
                 operation.index("loadPageContext("),

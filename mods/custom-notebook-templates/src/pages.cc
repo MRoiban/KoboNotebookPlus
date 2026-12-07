@@ -123,6 +123,18 @@ bool loadPageContext(
     return true;
 }
 
+// Throws when the notebook has no package or the engine refuses the save.
+void savePackageOf(FirmwareApi& firmware, void* widget) {
+    void* const editor = notebook_widget::notePadEditor(widget);
+    SharedPart const part = editor
+        ? firmware.editorGetPart(editor) : SharedPart();
+    SharedPackage const package = part
+        ? firmware.partGetPackage(part.get()) : SharedPackage();
+    if (!package)
+        throw std::runtime_error("no package to save");
+    firmware.packageSave(package.get());
+}
+
 bool reorderCurrentPage(
         FirmwareApi& firmware,
         cover_cache::State& coverCache,
@@ -135,7 +147,12 @@ bool reorderCurrentPage(
         perf::Variant const variant = perf::experimentVariant("move", firmware);
         {
             perf::PhaseScope phase("widget-save-pre");
-            firmware.widgetSave(widget);
+            // Saved through the package, not the widget: the widget's save
+            // also asks Nickel to re-read the file, and its parser process
+            // then opens the notebook while this operation is saving again,
+            // which failed saves on 2026-12-07. An error here stops the
+            // operation before anything is changed.
+            savePackageOf(firmware, widget);
         }
         PageContext context;
         if (!loadPageContext(
@@ -256,7 +273,12 @@ bool duplicateCurrentPage(
         perf::Variant const variant = perf::experimentVariant("dup", firmware);
         {
             perf::PhaseScope phase("widget-save-pre");
-            firmware.widgetSave(widget);
+            // Saved through the package, not the widget: the widget's save
+            // also asks Nickel to re-read the file, and its parser process
+            // then opens the notebook while this operation is saving again,
+            // which failed saves on 2026-12-07. An error here stops the
+            // operation before anything is changed.
+            savePackageOf(firmware, widget);
         }
         PageContext context;
         if (!loadPageContext(
