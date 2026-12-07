@@ -18,6 +18,19 @@ All notable changes to KoboNotebookPlus will be documented in this file.
   restores the page's clean template. `background` is now for templates only
   and also sets the notebook's template unless `propagate` is false.
 
+- Agent bridge, protocol 4: `selection` selects ink by box, polygon, circle
+  or layer and moves, resizes, rotates, deletes, copies, pastes, duplicates,
+  restyles or converts it without the lasso. `save` writes the notebook now.
+  `page` with `action` duplicates or moves the showing page. `layer` can
+  rename an added layer and delete the active one (`confirm` required).
+- Agent bridge, protocol 5: `read` returns the showing page's strokes
+  (bounding box and points in screen pixels) or the engine's text, JIIX, HTML
+  or SVG export. `menu` shows or hides the toolbar. `close` saves and leaves
+  the notebook as the Back button does. `page` with `action` `clear` or
+  `delete` erases or removes the showing page; both need `confirm`, and both
+  back the notebook up first. Protocols 4 and 5 have not been run on the
+  device yet.
+
 ## [0.0.4-alpha] - 2026-12-02
 
 ### Added

@@ -288,6 +288,60 @@ input lifts the bridge's pen immediately and ends the job (`interrupted`).
   and refuses to draw if the Kobo reports anything else.
 - `kobo-touch` taps work with the framebuffer at `rotate=1` (2026-12-01).
 
+## Direct engine requests
+
+Protocol 5 (`agent_content.cc`). Each request has its own `status.can` flag
+and stays off when its pinned symbols do not match. **None has run on the
+device yet.**
+
+```json
+{"op": "read", "what": "strokes", "detail": 8, "box": [x, y, w, h]}
+{"op": "read", "what": "text"}        // or "jiix" (+ "strokes": true), "html", "svg"
+{"op": "menu", "show": false}
+{"op": "close"}
+{"op": "page", "action": "clear", "confirm": true}    // or "delete"
+```
+
+- `read strokes` walks `Ink::getStrokeAt_` (0xba7fa4) up to the engine's own
+  stroke count, then `getSampleCount_` and `getPoints_`, and maps the points
+  with the renderer's view transform. It fails with `read-failed` when the
+  count is unknown or a stroke cannot be fetched; it never returns a short
+  list as if it were complete. `stroke_total` must equal `ink_strokes`.
+  Strokes of all layers come back; the engine gives no layer per stroke.
+- `read text|jiix|html|svg` calls `EditorImpl::export_` (0x43c744) for the
+  whole page with a parameter set from `EngineImpl::createParameterSet`
+  (used only when the engine's vtable slot 0x24 is that function). The
+  engine's temporary file is `/tmp/knp-agent/files/export.tmp`. Replies over
+  1 MiB are refused with `too-large`. A type the page does not offer comes
+  back as `read-failed`.
+- `menu` calls `IInkNotePad::showNoteMenu` / `hideNoteMenu`.
+- `close` saves, replies, and 150 ms later calls `IInkNotePad::quit`, the
+  Back button's slot, if the notebook is still the visible view.
+- `page clear` saves, backs the notebook up, then calls
+  `IInkNotePadWidget::clear` and `IInkNotePad::refresh`, which is what the
+  stock confirmation does. It does not save afterwards; the client waits
+  for `engine_idle` and sends `save`. `page delete` saves, backs up, and
+  calls `IInkNotePadWidget::deletePage`, which saves the package itself. A
+  one-page notebook is refused with `last-page`.
+- Inserting a page is client-side: Kobo keeps a blank page at the end, and
+  `page insert N` moves it to position N.
+
+Looked at and left out:
+
+- **Opening or creating a notebook.** The stock open path skips the
+  cloud-conflict check when called directly, and its addresses are known
+  only for 23852. Open a notebook with taps.
+- **`pointerEvents` stroke injection.** It bypasses the widget's handwriting
+  mode and waveform handling, and its use off the render thread is unproven.
+- **JIIX import and typed blocks.** The "add" action is unproven and
+  "replace" clears the page.
+- **Layer hide, reorder, merge; zoom.** The engine has no such functions.
+- **Move a selection to another layer.** One candidate function, unproven.
+- **PDF, PNG, DOCX export.** Needs the exporter object and the `iink`
+  process over D-Bus; use Kobo's export menu. A screenshot gives a PNG.
+- **A multi-finger "quinch" clears the page without asking.** Injected
+  touches stay single-finger.
+
 ## Not done
 
 - Pen events are not written to any input device; that would need a rule
