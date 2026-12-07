@@ -4,6 +4,20 @@ All notable changes to KoboNotebookPlus will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- New pages keep the notebook's template. Kobo copies the last page's paper
+  onto each new page, so a picture on the last page used to spread to every
+  page added after it. The plugin now records each notebook's template when
+  it is picked in **Change page background** (or set through the agent
+  bridge) and gives new pages that template. Stored in
+  `.kobo/iink/custom-notebook-templates/templates/notebook-templates.json`.
+- Agent bridge, protocol 3: `add_image` puts a picture over the showing
+  page's current paper (template lines stay around and, with `multiply`,
+  under it), in a box, on this page only unless `propagate` is set; `clear`
+  restores the page's clean template. `background` is now for templates only
+  and also sets the notebook's template unless `propagate` is false.
+
 ## [0.0.4-alpha] - 2026-12-02
 
 ### Added

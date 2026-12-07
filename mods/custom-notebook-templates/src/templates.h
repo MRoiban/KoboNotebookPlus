@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QMap>
+#include <QRect>
 #include <QString>
 #include <QVector>
 
@@ -39,13 +40,17 @@ bool agentBackgroundId(QString const& id);
 // Registers every background already in the folder (called once at startup,
 // so pages keep their picture across restarts). Returns how many.
 int loadAgentBackgrounds(QMap<QString, QString>& rendererMap);
-// Converts `sourcePath` (any image Qt reads; PNG and JPEG) to a page-sized
-// paper and registers it under `id`. `fit` is contain, cover or stretch.
-bool installAgentBackground(
+// Composites `sourcePath` (PNG or JPEG) over `baseBackgroundId` inside `box`
+// on the 1404 x 1872 page, converts it to a paper overlay, and registers it
+// under `id`. `fit` is contain, cover or stretch; `blend` is over or multiply.
+bool installAgentImage(
     QMap<QString, QString>& rendererMap,
     QString const& sourcePath,
     QString const& id,
+    QString const& baseBackgroundId,
     QString const& fit,
+    QRect const& box,
+    QString const& blend,
     QString* error);
 
 } // namespace templates

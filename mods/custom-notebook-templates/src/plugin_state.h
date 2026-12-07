@@ -8,6 +8,7 @@
 #include "layers.h"
 #include "notebook_gestures.h"
 #include "notebook_sleep.h"
+#include "notebook_templates.h"
 #include "open_profiler.h"
 #include "page_io.h"
 #include "prewarm.h"
@@ -67,6 +68,7 @@ struct PluginState {
     cnt::eraser_menu::RuntimeState eraser;
     cnt::SettingsStore settings;
     cnt::notebook_gestures::RuntimeState notebookGestures;
+    cnt::notebook_templates::RuntimeState notebookTemplates;
     cnt::agent_bridge::RuntimeState agentBridge;
     cnt::notebook_sleep::RuntimeState notebookSleep;
     cnt::visibility::RuntimeState visibility;

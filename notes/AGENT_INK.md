@@ -109,18 +109,23 @@ A `QFileSystemWatcher` on the inbox wakes the bridge on Nickel's GUI thread.
 {"op": "page", "to": "next"}          // or "prev", or a page number from 1
 {"op": "layer", "action": "list"}     // or "add", or "select" with "layer": N
 {"op": "background", "action": "list"}
-{"op": "background", "id": "Ruled"}   // any registered paper, or "None" for blank
-{"op": "background", "id": "Agent_0123456789ab", "image": "<file name>", "fit": "contain"}
+{"op": "background", "id": "Ruled", "propagate": true} // templates only; updates notebook template by default
+{"op": "add_image", "action": "list"}
+{"op": "add_image", "action": "clear"}                 // restores clean template on this page only
+{"op": "add_image", "id": "Agent_0123456789ab", "image": "<file name>",
+ "fit": "contain", "box": [0, 0, 1404, 1872], "blend": "over",
+ "replace": false, "propagate": false}
 {"op": "cancel"}
 ```
 
-Every reply has `ok`, and `status` with: `protocol` (2), `notebook`, `page`
+Every reply has `ok`, and `status` with: `protocol` (3), `notebook`, `page`
 (`x,y,w,h`), `page_label` ("78 OF 82"), `page_number`, `page_count`,
-`ink_strokes`, `engine_idle`, `can` (which of `ink_count`, `idle`, `pages`,
-`layers` this build and firmware offer), `file`, `active_tool`, `user_tool`,
-`eraser_tool`, `stylus_tool`, `last_stylus_tool`, `pen` and `highlighter`
-themes, `lasso_available`, `menu_open`, `busy`. Errors add `error` and
-`detail`.
+`ink_strokes`, `engine_idle`, `background`, `notebook_template`,
+`base_template`, `can` (which of `ink_count`, `idle`, `pages`,
+`layers`, `backgrounds`, `add_image`, `notebook_template` this build and
+firmware offer), `file`, `active_tool`, `user_tool`, `eraser_tool`,
+`stylus_tool`, `last_stylus_tool`, `pen` and `highlighter` themes,
+`lasso_available`, `menu_open`, `busy`. Errors add `error` and `detail`.
 
 - **`ink_strokes`** is the stroke count of the showing page, read from the
   notebook's own data (`atk::core::Page::ink()` then
@@ -142,23 +147,31 @@ themes, `lasso_available`, `menu_open`, `busy`. Errors add `error` and
   returns the page's layers bottom to top with `number`, `name`, `id`,
   `active`. `add` saves a notebook backup, appends a layer and makes it
   active. There is no delete: that needs the user's confirmation.
-- **`background`** sets the paper of the showing page and replies with
-  `previous` and `background`. With `image`, the bridge first converts
-  `/tmp/knp-agent/files/<file name>` (uploaded there by the client; PNG or
-  JPEG, up to 24 MB and 16 megapixels): Qt scales it to 1404 × 1872
-  (`contain`, `cover` or `stretch`), it becomes a paper in the built-in
-  format (black with opacity = darkness, so ink shows through white), and it
-  is written to `.kobo/iink/custom-notebook-templates/backgrounds/
-  <id>_condor.png` and added to the renderer map. The id is chosen by the
-  client from the image's content, so one picture is stored once; an unknown
-  id without `image` answers `unknown-background`, which tells the client to
-  upload. These papers never appear in the paper picker and are registered
-  again at startup (`agent-backgrounds: loaded count=N`). The page is set
-  with the stock `IInkNotePadWidget::setBackgroundType`, saved, and
-  refreshed (the stock call alone left the old paper on screen until the
-  page was next drawn). `status.background` is the showing page's paper id.
-- `page`, `layer`, `background`, `undo` and `redo` answer `engine-busy`
-  unless the engine is idle (see the reboot below).
+- **`background`** changes the page's **template** (`Ruled`, `DotNarrow`,
+  `None`, custom templates — never `Agent_*` images). By default
+  (`"propagate": true`) it also updates the notebook's defined template in
+  `templates/notebook-templates.json`, matching Kobo's "Change page background"
+  picker (`src/notebook_templates.cc`).
+- **`add_image`** is a separate operation that composites an uploaded PNG or
+  JPEG (`/tmp/knp-agent/files/<file name>`, up to 24 MB and 16 megapixels)
+  **over the showing page's current background** (or over `base_template` when
+  `"replace": true`) inside `box` (`[x, y, w, h]`, default full page), using
+  `fit` (`contain`, `cover`, `stretch`) and `blend` (`over` or `multiply`).
+  The result is written to
+  `.kobo/iink/custom-notebook-templates/backgrounds/<id>_condor.png` and
+  registered in the renderer map (invisible in the paper picker, reloaded at
+  startup). **`propagate` defaults to `false`**: before changing the showing
+  page, the plugin captures the notebook's current template if none is recorded
+  yet, and leaves the notebook's defined template untouched. When Nickel
+  appends a new page inside `IInkNotePadWidget::onContentChanged`, the hook in
+  `src/notebook_templates.cc` rewrites the newly created page's
+  `kobo.backgroundType` to the notebook's defined template instead of letting
+  it inherit the image from the last page. Passing `"propagate": true`
+  (`--apply-to-new-pages`) explicitly opts in to making future new pages
+  inherit the image. `{"op": "add_image", "action": "clear"}` restores the
+  showing page to its clean base template.
+- `page`, `layer`, `background`, `add_image`, `undo` and `redo` answer
+  `engine-busy` unless the engine is idle (see the reboot below).
 
 Rules the bridge enforces:
 

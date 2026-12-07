@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QPointer>
+#include <QRect>
 #include <QString>
 #include <QStringList>
 #include <QVector>
@@ -53,19 +54,32 @@ struct Services {
     // Adds a layer on top and makes it active (saves a notebook backup).
     bool (*addLayer)(QObject* notebook, QString* error);
     bool (*selectLayer)(QObject* notebook, QString const& id, QString* error);
-    // The showing page's paper id ("" when unknown), and every id that can
-    // be set (built-in papers, custom templates, agent backgrounds).
+    // The showing page's paper id ("" when unknown), the notebook's defined
+    // template for newly created pages, the clean (non-image) base template,
+    // whether new-page inheritance hooks are active, and every registered id.
     QString (*background)(QObject* notebook);
+    QString (*notebookTemplate)(QObject* notebook);
+    QString (*cleanBaseTemplate)(QObject* notebook);
+    bool (*notebookTemplateHooksReady)();
     QStringList (*backgroundIds)();
-    // Converts an uploaded image and registers it under `id` (see
-    // templates::installAgentBackground). Does not change any page.
-    bool (*installBackground)(
+    // Composites an uploaded image over `baseBackgroundId` inside `box` and
+    // registers it under `id` (see templates::installAgentImage).
+    bool (*installImage)(
         QString const& sourcePath,
         QString const& id,
+        QString const& baseBackgroundId,
         QString const& fit,
+        QRect const& box,
+        QString const& blend,
         QString* error);
-    // Sets the showing page's paper to a registered id and saves.
-    bool (*setBackground)(QObject* notebook, QString const& id, QString* error);
+    // Sets the showing page's paper to a registered id and saves. When
+    // `propagate` is true, updates the notebook's defined template for new
+    // pages; when false, preserves the existing defined template.
+    bool (*setBackground)(
+        QObject* notebook,
+        QString const& id,
+        bool propagate,
+        QString* error);
 };
 
 // Idempotent. Never throws; a failure only leaves the bridge unavailable.

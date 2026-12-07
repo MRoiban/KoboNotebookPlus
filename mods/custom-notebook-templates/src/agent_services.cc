@@ -2,8 +2,10 @@
 
 #include "firmware_api.h"
 #include "layers_menu.h"
+#include "notebook_templates.h"
 #include "notebook_widget.h"
 #include "pages.h"
+#include "plugin_state.h"
 #include "templates.h"
 #include "plugin_runtime.h"
 
@@ -97,16 +99,33 @@ QString background(QObject* notebook) {
     }
 }
 
+QString notebookTemplate(QObject* notebook) {
+    return notebook_templates::effectiveNotebookTemplate(
+        pluginState().notebookTemplates, firmwareApi(), notebook);
+}
+
+QString cleanBaseTemplate(QObject* notebook) {
+    return notebook_templates::cleanBaseTemplate(
+        pluginState().notebookTemplates, firmwareApi(), notebook);
+}
+
+bool notebookTemplateHooksReady() {
+    return pluginState().notebookTemplates.hooksReady;
+}
+
 QStringList backgroundIds() {
     FirmwareApi& firmware = firmwareApi();
     return firmware.rendererMap
         ? QStringList(firmware.rendererMap->keys()) : QStringList();
 }
 
-bool installBackground(
+bool installImage(
         QString const& sourcePath,
         QString const& id,
+        QString const& baseBackgroundId,
         QString const& fit,
+        QRect const& box,
+        QString const& blend,
         QString* error) {
     FirmwareApi& firmware = firmwareApi();
     if (!firmware.rendererMap) {
@@ -114,15 +133,20 @@ bool installBackground(
         return false;
     }
     try {
-        return templates::installAgentBackground(
-            *firmware.rendererMap, sourcePath, id, fit, error);
+        return templates::installAgentImage(
+            *firmware.rendererMap, sourcePath, id, baseBackgroundId,
+            fit, box, blend, error);
     } catch (...) {
         *error = QLatin1String("The image could not be converted.");
         return false;
     }
 }
 
-bool setBackground(QObject* notebook, QString const& id, QString* error) {
+bool setBackground(
+        QObject* notebook,
+        QString const& id,
+        bool propagate,
+        QString* error) {
     FirmwareApi& firmware = firmwareApi();
     if (!firmware.rendererMap || !firmware.setBackgroundTypeOriginal
             || !firmware.widgetSave || !firmware.backgroundType) {
@@ -133,6 +157,13 @@ bool setBackground(QObject* notebook, QString const& id, QString* error) {
     if (id != QLatin1String("None") && !firmware.rendererMap->contains(id)) {
         *error = QLatin1String("unknown paper id");
         return false;
+    }
+    // Capture the notebook's current template BEFORE mutating the showing
+    // page when `propagate` is false, so new pages created later do not
+    // inherit a one-page override or image.
+    if (!propagate) {
+        notebook_templates::captureInitialTemplateIfUnset(
+            pluginState().notebookTemplates, firmware, notebook);
     }
     try {
         // The stock call the paper picker ends in: it stores the id in the
@@ -153,6 +184,15 @@ bool setBackground(QObject* notebook, QString const& id, QString* error) {
         *error = QLatin1String("The notebook did not take the paper.");
         return false;
     }
+    if (propagate && firmware.widgetFilePath) {
+        try {
+            notebook_templates::rememberNotebookTemplate(
+                pluginState().notebookTemplates,
+                firmware.widgetFilePath(notebook),
+                id);
+        } catch (...) {
+        }
+    }
     return true;
 }
 
@@ -161,7 +201,8 @@ bool setBackground(QObject* notebook, QString const& id, QString* error) {
 Services pluginServices() {
     Services const services = {
         pageInfo, listLayers, addLayer, selectLayer,
-        background, backgroundIds, installBackground, setBackground};
+        background, notebookTemplate, cleanBaseTemplate,
+        notebookTemplateHooksReady, backgroundIds, installImage, setBackground};
     return services;
 }
 

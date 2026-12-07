@@ -44,6 +44,8 @@ struct LayerPreviewCardCacheEntry {
 struct ContentPartOpaque;
 struct ContentPackageOpaque;
 struct DocumentOpaque;
+struct EditorOpaque;
+struct ParameterSetOpaque;
 struct EngineOpaque;
 struct ConfigurationOpaque;
 struct RendererOpaque;
@@ -63,6 +65,8 @@ class NickelTouchMenu;
 typedef std::shared_ptr<ContentPartOpaque> SharedPart;
 typedef std::shared_ptr<ContentPackageOpaque> SharedPackage;
 typedef std::shared_ptr<DocumentOpaque> SharedDocument;
+typedef std::shared_ptr<EditorOpaque> SharedEditor;
+typedef std::shared_ptr<ParameterSetOpaque> SharedParameterSet;
 typedef std::shared_ptr<EngineOpaque> SharedEngine;
 typedef std::shared_ptr<ConfigurationOpaque> SharedConfiguration;
 typedef std::shared_ptr<RendererOpaque> SharedRenderer;
@@ -180,6 +184,7 @@ typedef void (*AddWidgetAction)(
 typedef void (*ToolMenuTapGesture)(void* controller, void* receiver, void* tap);
 typedef void (*MenuSelectBackground)(void* controller);
 typedef void (*SetBackgroundType)(void* widget, QString const& type);
+typedef void (*OnContentChanged)(void* widget, SharedEditor editor);
 typedef void (*SetToolTheme)(void* widget, void* theme);
 // IInkToolMenuController's fifth constructor argument is a non-trivial
 // IInkToolTheme passed indirectly by the ARM C++ ABI. Keep it opaque while
@@ -243,6 +248,17 @@ typedef SharedRenderer (*EditorGetRenderer)(void* editor);
 typedef void (*EditorSetPart)(void* editor, SharedPart part);
 typedef SharedPackage (*PartGetPackage)(void const* part);
 typedef void (*PartGetId)(IInkStringStorage* result, void const* part);
+typedef SharedParameterSet (*PartGetMetadata)(void* part);
+typedef void (*PartSetMetadata)(void* part, SharedParameterSet metadata);
+typedef void (*ParameterSetGetString)(
+    IInkStringStorage* result,
+    void const* paramSet,
+    IInkStringStorage const& key,
+    IInkStringStorage const& defaultValue);
+typedef void (*ParameterSetSetString)(
+    void* paramSet,
+    IInkStringStorage const& key,
+    IInkStringStorage const& value);
 typedef SharedDocument (*PageDocument)(void const* page);
 typedef void (*PartGetPage)(void* result, void const* part);
 typedef void (*PageDestructor)(void* page);
