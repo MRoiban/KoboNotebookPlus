@@ -291,8 +291,18 @@ input lifts the bridge's pen immediately and ends the job (`interrupted`).
 ## Direct engine requests
 
 Protocol 5 (`agent_content.cc`). Each request has its own `status.can` flag
-and stays off when its pinned symbols do not match. **None has run on the
-device yet.**
+and stays off when its pinned symbols do not match.
+
+Run on the device on 2026-12-07 (build 518b4c2b, scratch notebook): every
+`can` flag was true; `read strokes` returned three test strokes at the exact
+pixels they were drawn at (so the points are in the renderer's model space);
+`read jiix`, `svg` and `html` returned content; `read text` on a Raw Content
+page came back `read-failed` ("export operation failed"), which is the
+engine's refusal; `menu show`/`hide` and `save` worked. **Not yet run:**
+`close`, `page clear`, `page delete`, and the protocol 4 page and layer
+edits. **Defect found:** `selection` `select` works, but `move` replied ok
+with `method: editor` and moved nothing (same box, same stroke points, same
+screen). Testing stopped there; the cause is not known.
 
 ```json
 {"op": "read", "what": "strokes", "detail": 8, "box": [x, y, w, h]}

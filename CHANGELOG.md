@@ -28,8 +28,9 @@ All notable changes to KoboNotebookPlus will be documented in this file.
   or SVG export. `menu` shows or hides the toolbar. `close` saves and leaves
   the notebook as the Back button does. `page` with `action` `clear` or
   `delete` erases or removes the showing page; both need `confirm`, and both
-  back the notebook up first. Protocols 4 and 5 have not been run on the
-  device yet.
+  back the notebook up first. On the device so far: reading (strokes, JIIX, SVG, HTML),
+  `menu`, `save` and `selection select` work; `selection move` reports
+  success but moves nothing; the rest is not yet run.
 
 ## [0.0.4-alpha] - 2026-12-02
 
