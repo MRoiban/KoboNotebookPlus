@@ -5,6 +5,7 @@
 #include "notebook_gestures.h"
 #include "notebook_widget.h"
 #include "settings.h"
+#include "templates.h"
 
 #include <QApplication>
 #include <QByteArray>
@@ -43,7 +44,7 @@ namespace cnt {
 namespace agent_bridge {
 namespace {
 
-int const kProtocolVersion = 2;
+int const kProtocolVersion = 3;
 
 char const kRoot[] = "/tmp/knp-agent";
 char const kInbox[] = "/tmp/knp-agent/in";
@@ -625,9 +626,23 @@ private:
         can.insert(QLatin1String("layers"), services_.listLayers != nullptr);
         can.insert(QLatin1String("backgrounds"),
             services_.setBackground != nullptr);
+        can.insert(QLatin1String("add_image"),
+            services_.installImage != nullptr
+            && services_.setBackground != nullptr);
+        can.insert(QLatin1String("notebook_template"),
+            services_.notebookTemplateHooksReady != nullptr
+            && services_.notebookTemplateHooksReady());
         if (services_.background && !job_.down) {
             status.insert(QLatin1String("background"),
                 services_.background(notebook));
+        }
+        if (services_.notebookTemplate && !job_.down) {
+            status.insert(QLatin1String("notebook_template"),
+                services_.notebookTemplate(notebook));
+        }
+        if (services_.cleanBaseTemplate && !job_.down) {
+            status.insert(QLatin1String("base_template"),
+                services_.cleanBaseTemplate(notebook));
         }
         status.insert(QLatin1String("can"), can);
         if (api_.widgetFilePath) {
@@ -782,6 +797,8 @@ private:
             layer(id, request);
         } else if (op == QLatin1String("background")) {
             background(id, request);
+        } else if (op == QLatin1String("add_image")) {
+            addImage(id, request);
         } else {
             replyError(id, "unknown-op");
         }
@@ -1084,16 +1101,14 @@ private:
         replyOk(id, response);
     }
 
-    // ---- page paper ------------------------------------------------------
+    // ---- page template (separate from added images) ----------------------
 
     // {"op":"background","action":"list"}
-    // {"op":"background","id":"<paper id>"}            set a registered paper
-    // {"op":"background","id":"Agent_<12 hex>","image":"<name>","fit":"contain"}
-    //   converts /tmp/knp-agent/files/<name>, registers it, then sets it.
-    // An unknown id without an image answers `unknown-background`, which is
-    // how the client learns that it has to upload the picture first.
+    // {"op":"background","id":"<template id>","propagate":true}
+    // Changes the showing page's template. By default (`propagate: true`)
+    // also updates the notebook's defined template for newly created pages.
     void background(QString const& id, QJsonObject const& request) {
-        if (!services_.setBackground || !services_.installBackground
+        if (!services_.setBackground
                 || !services_.backgroundIds || !services_.background) {
             replyError(id, "unavailable", QLatin1String("backgrounds"));
             return;
@@ -1102,9 +1117,20 @@ private:
         if (request.value(QLatin1String("action")).toString()
                 == QLatin1String("list")) {
             QJsonArray papers;
-            for (int i = 0; i < known.size(); ++i)
-                papers.append(known.at(i));
+            QJsonArray templateList;
+            QJsonArray pictures;
+            for (int i = 0; i < known.size(); ++i) {
+                QString const& entry = known.at(i);
+                papers.append(entry);
+                if (templates::agentBackgroundId(entry)) {
+                    pictures.append(entry);
+                } else if (!entry.startsWith(QLatin1String("Custom_Cover_"))) {
+                    templateList.append(entry);
+                }
+            }
             QJsonObject response;
+            response.insert(QLatin1String("templates"), templateList);
+            response.insert(QLatin1String("pictures"), pictures);
             response.insert(QLatin1String("papers"), papers);
             replyOk(id, response);
             return;
@@ -1119,47 +1145,194 @@ private:
             replyError(id, "engine-busy");
             return;
         }
+        if (request.contains(QLatin1String("image"))) {
+            replyError(id, "bad-background",
+                QLatin1String("use add_image to add an image over the page background"));
+            return;
+        }
         QString const paper = request.value(QLatin1String("id")).toString();
-        QString const image = request.value(QLatin1String("image")).toString();
         if (paper.isEmpty() || paper.size() > 64) {
             replyError(id, "bad-background");
             return;
         }
-        QString error;
-        if (!image.isEmpty()) {
-            // A bare file name inside the upload folder, nothing else.
-            if (!validRequestId(QString(image).remove(QLatin1Char('.')))
-                    || image.startsWith(QLatin1Char('.'))) {
-                replyError(id, "bad-background", QLatin1String("image name"));
-                return;
-            }
-            QString const path =
-                QLatin1String(kFiles) + QLatin1Char('/') + image;
-            bool const installed = services_.installBackground(
-                path, paper,
-                request.value(QLatin1String("fit"))
-                    .toString(QLatin1String("contain")),
-                &error);
-            QFile::remove(path);
-            if (!installed) {
-                replyError(id, "background-failed", error);
-                return;
-            }
-        } else if (paper != QLatin1String("None") && !known.contains(paper)) {
+        if (templates::agentBackgroundId(paper)
+                || paper.startsWith(QLatin1String("Custom_Cover_"))) {
+            replyError(id, "bad-background",
+                QLatin1String("background is for templates only; use add_image for page images"));
+            return;
+        }
+        if (paper != QLatin1String("None") && !known.contains(paper)) {
             replyError(id, "unknown-background", paper);
             return;
         }
+        bool const propagate =
+            request.value(QLatin1String("propagate")).toBool(true);
         QString const previous = services_.background(notebook);
-        if (!services_.setBackground(notebook, paper, &error)) {
+        QString error;
+        if (!services_.setBackground(notebook, paper, propagate, &error)) {
             replyError(id, "background-failed", error);
             return;
         }
+        QString const definedTemplate = services_.notebookTemplate
+            ? services_.notebookTemplate(notebook) : QString();
         trace(QLatin1String("agent-bridge: ") + id
             + QLatin1String(" background ") + previous
-            + QLatin1String(" -> ") + paper);
+            + QLatin1String(" -> ") + paper
+            + QLatin1String(" propagate=")
+            + (propagate ? QLatin1String("yes") : QLatin1String("no")));
         QJsonObject response;
         response.insert(QLatin1String("previous"), previous);
         response.insert(QLatin1String("background"), paper);
+        response.insert(QLatin1String("notebook_template"), definedTemplate);
+        response.insert(QLatin1String("propagated"), propagate);
+        replyOk(id, response);
+    }
+
+    // ---- page images (composited over the current background) ------------
+
+    // {"op":"add_image","action":"list"}
+    // {"op":"add_image","action":"clear"}
+    // {"op":"add_image","id":"Agent_<12 hex>","propagate":false}
+    // {"op":"add_image","id":"Agent_<12 hex>","image":"<name>","fit":"contain",
+    //  "box":[x,y,w,h],"blend":"over","replace":false,"propagate":false}
+    // Composites the uploaded image over the showing page's background (or
+    // over the notebook's clean template when `replace: true`). `propagate`
+    // is false by default so newly created pages keep the notebook's defined
+    // template instead of inheriting this image.
+    void addImage(QString const& id, QJsonObject const& request) {
+        if (!services_.setBackground || !services_.installImage
+                || !services_.backgroundIds || !services_.background) {
+            replyError(id, "unavailable", QLatin1String("add_image"));
+            return;
+        }
+        QStringList const known = services_.backgroundIds();
+        QString const action =
+            request.value(QLatin1String("action")).toString();
+        if (action == QLatin1String("list")) {
+            QJsonArray images;
+            for (int i = 0; i < known.size(); ++i) {
+                if (templates::agentBackgroundId(known.at(i)))
+                    images.append(known.at(i));
+            }
+            QJsonObject response;
+            response.insert(QLatin1String("images"), images);
+            replyOk(id, response);
+            return;
+        }
+        QString reason;
+        QWidget* const notebook = usableNotebook(&reason);
+        if (!notebook) {
+            replyError(id, "not-usable", reason);
+            return;
+        }
+        if (engineBusy(notebook)) {
+            replyError(id, "engine-busy");
+            return;
+        }
+        if (action == QLatin1String("clear")) {
+            QString const previous = services_.background(notebook);
+            QString const target = services_.cleanBaseTemplate
+                ? services_.cleanBaseTemplate(notebook) : QLatin1String("None");
+            QString error;
+            if (!services_.setBackground(notebook, target, false, &error)) {
+                replyError(id, "image-failed", error);
+                return;
+            }
+            QString const definedTemplate = services_.notebookTemplate
+                ? services_.notebookTemplate(notebook) : QString();
+            trace(QLatin1String("agent-bridge: ") + id
+                + QLatin1String(" add_image clear ") + previous
+                + QLatin1String(" -> ") + target);
+            QJsonObject response;
+            response.insert(QLatin1String("previous"), previous);
+            response.insert(QLatin1String("background"), target);
+            response.insert(QLatin1String("notebook_template"), definedTemplate);
+            response.insert(QLatin1String("propagated"), false);
+            replyOk(id, response);
+            return;
+        }
+        if (!action.isEmpty()) {
+            replyError(id, "bad-image-action");
+            return;
+        }
+
+        QString const imageId = request.value(QLatin1String("id")).toString();
+        QString const imageFile =
+            request.value(QLatin1String("image")).toString();
+        if (!templates::agentBackgroundId(imageId)) {
+            replyError(id, "bad-image", QLatin1String("id must be Agent_<12 hex>"));
+            return;
+        }
+        bool const propagate =
+            request.value(QLatin1String("propagate")).toBool(false);
+        bool const replace =
+            request.value(QLatin1String("replace")).toBool(false);
+        QString const previous = services_.background(notebook);
+        QString const baseBg = replace && services_.cleanBaseTemplate
+            ? services_.cleanBaseTemplate(notebook)
+            : previous;
+
+        QString error;
+        if (!imageFile.isEmpty()) {
+            if (!validRequestId(QString(imageFile).remove(QLatin1Char('.')))
+                    || imageFile.startsWith(QLatin1Char('.'))) {
+                replyError(id, "bad-image", QLatin1String("image name"));
+                return;
+            }
+            QRect box(0, 0, 1404, 1872);
+            if (request.contains(QLatin1String("box"))) {
+                QJsonArray const arr =
+                    request.value(QLatin1String("box")).toArray();
+                if (arr.size() != 4) {
+                    replyError(id, "bad-image",
+                        QLatin1String("box must be [x, y, w, h]"));
+                    return;
+                }
+                box = QRect(
+                    arr.at(0).toInt(-1),
+                    arr.at(1).toInt(-1),
+                    arr.at(2).toInt(0),
+                    arr.at(3).toInt(0));
+            }
+            QString const path =
+                QLatin1String(kFiles) + QLatin1Char('/') + imageFile;
+            bool const installed = services_.installImage(
+                path,
+                imageId,
+                baseBg,
+                request.value(QLatin1String("fit"))
+                    .toString(QLatin1String("contain")),
+                box,
+                request.value(QLatin1String("blend"))
+                    .toString(QLatin1String("over")),
+                &error);
+            QFile::remove(path);
+            if (!installed) {
+                replyError(id, "image-failed", error);
+                return;
+            }
+        } else if (!known.contains(imageId)) {
+            replyError(id, "unknown-image", imageId);
+            return;
+        }
+        if (!services_.setBackground(notebook, imageId, propagate, &error)) {
+            replyError(id, "image-failed", error);
+            return;
+        }
+        QString const definedTemplate = services_.notebookTemplate
+            ? services_.notebookTemplate(notebook) : QString();
+        trace(QLatin1String("agent-bridge: ") + id
+            + QLatin1String(" add_image ") + previous
+            + QLatin1String(" -> ") + imageId
+            + QLatin1String(" base=") + baseBg
+            + QLatin1String(" propagate=")
+            + (propagate ? QLatin1String("yes") : QLatin1String("no")));
+        QJsonObject response;
+        response.insert(QLatin1String("previous"), previous);
+        response.insert(QLatin1String("base"), baseBg);
+        response.insert(QLatin1String("background"), imageId);
+        response.insert(QLatin1String("notebook_template"), definedTemplate);
+        response.insert(QLatin1String("propagated"), propagate);
         replyOk(id, response);
     }
 
@@ -1609,7 +1782,7 @@ void start(
             return;
         }
         state.bridge = bridge;
-        trace("agent-bridge: ready at /tmp/knp-agent protocol=2");
+        trace("agent-bridge: ready at /tmp/knp-agent protocol=3");
     } catch (...) {
         trace("agent-bridge: start threw; bridge unavailable");
     }

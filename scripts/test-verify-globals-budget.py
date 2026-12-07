@@ -286,7 +286,7 @@ class RepositoryGlobalsBudgetTests(unittest.TestCase):
         self.assertEqual(promoted.count("mutex"), 0)
         # Versioned artifact-cache tags, gesture settle constants, export-name
         # bounds, and notebook-open labels are immutable POD/string data only.
-        self.assertEqual(promoted.count("immutable"), 161)
+        self.assertEqual(promoted.count("immutable"), 179)
         self.assertEqual(
             {
                 (declaration.path.name, declaration.name)
@@ -455,6 +455,24 @@ class RepositoryGlobalsBudgetTests(unittest.TestCase):
                 ("visibility_hooks.cc", "kExcludeSyncFoldersSymbol"),
                 ("visibility_hooks.cc", "kContentGetIdSymbol"),
                 ("visibility_hooks.cc", "kRemoveCommonBookDataSymbol"),
+                ("notebook_templates.cc", "kSettingsRoot"),
+                ("notebook_templates.cc", "kNotebookTemplatesPath"),
+                ("notebook_templates.cc", "kMaximumSettingsBytes"),
+                ("notebook_templates.cc", "kMaximumTrackedNotebooks"),
+                ("notebook_templates.cc", "kSetBackgroundTypeSymbol"),
+                ("notebook_templates.cc", "kSetBackgroundTypeVma"),
+                ("notebook_templates.cc", "kSelectBackgroundLambdaReturnVma"),
+                ("notebook_templates.cc", "kSetBackgroundMetaCallReturnVma"),
+                ("notebook_templates.cc", "kOnContentChangedSymbol"),
+                ("notebook_templates.cc", "kOnContentChangedVma"),
+                ("notebook_templates.cc", "kPartGetMetadataSymbol"),
+                ("notebook_templates.cc", "kPartGetMetadataVma"),
+                ("notebook_templates.cc", "kPartSetMetadataSymbol"),
+                ("notebook_templates.cc", "kPartSetMetadataVma"),
+                ("notebook_templates.cc", "kParameterSetGetStringSymbol"),
+                ("notebook_templates.cc", "kParameterSetGetStringVma"),
+                ("notebook_templates.cc", "kParameterSetSetStringSymbol"),
+                ("notebook_templates.cc", "kParameterSetSetStringVma"),
             },
         )
 
@@ -479,7 +497,7 @@ class RepositoryGlobalsBudgetTests(unittest.TestCase):
             result.stdout,
         )
         self.assertIn(
-            "promoted-TU immutable namespace objects: 161",
+            "promoted-TU immutable namespace objects: 179",
             result.stdout,
         )
         self.assertIn("Globals budget verified", result.stdout)

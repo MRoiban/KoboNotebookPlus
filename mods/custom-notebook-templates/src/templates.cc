@@ -278,6 +278,64 @@ QString agentBackgroundFilePath(QString const& id) {
         + QLatin1String(kCondorSuffix);
 }
 
+QString condorVariantPath(QString const& basePath) {
+    if (!basePath.endsWith(QLatin1String(".png"), Qt::CaseInsensitive))
+        return QString();
+    QString path = basePath;
+    path.chop(4);
+    path.append(QLatin1String(kCondorSuffix));
+    return path;
+}
+
+// Loads `baseBackgroundId` (a built-in Qt resource paper, a custom template,
+// or an existing agent image) into the 1404 x 1872 black-alpha overlay so an
+// added image composites cleanly over the page's current background.
+void loadBaseOverlay(
+        QMap<QString, QString> const& rendererMap,
+        QString const& baseBackgroundId,
+        QImage* overlay) {
+    overlay->fill(qRgba(0, 0, 0, 0));
+    if (baseBackgroundId.isEmpty()
+            || baseBackgroundId == QLatin1String("None")) {
+        return;
+    }
+    QString path;
+    bool const legacyLines = baseBackgroundId == QLatin1String("Lines");
+    if (legacyLines) {
+        path = QLatin1String(":/images/mynotes/line_background.png");
+    } else {
+        QString const basePath = rendererMap.value(baseBackgroundId);
+        if (basePath.isEmpty())
+            return;
+        path = condorVariantPath(basePath);
+        if (path.isEmpty() || !QFile::exists(path))
+            path = basePath;
+    }
+    QImageReader reader(path);
+    QImage base = reader.read();
+    if (base.isNull() || base.width() < 1 || base.height() < 1)
+        return;
+    base = base.convertToFormat(QImage::Format_ARGB32);
+    if (base.isNull())
+        return;
+    int const bw = base.width();
+    int const bh = base.height();
+    int const startX = legacyLines ? 80 : 0;
+    for (int y = 0; y < overlay->height(); ++y) {
+        QRgb const* const srcRow =
+            reinterpret_cast<QRgb const*>(base.constScanLine(y % bh));
+        QRgb* const dstRow = reinterpret_cast<QRgb*>(overlay->scanLine(y));
+        for (int x = startX; x < overlay->width(); ++x) {
+            QRgb const px = srcRow[x % bw];
+            int const a = qAlpha(px);
+            if (a == 0)
+                continue;
+            int const gray = (qGray(px) * a + 255 * (255 - a)) / 255;
+            dstRow[x] = qRgba(0, 0, 0, 255 - gray);
+        }
+    }
+}
+
 } // namespace
 
 int loadAgentBackgrounds(QMap<QString, QString>& rendererMap) {
@@ -301,20 +359,36 @@ int loadAgentBackgrounds(QMap<QString, QString>& rendererMap) {
     return loaded;
 }
 
-bool installAgentBackground(
+bool installAgentImage(
         QMap<QString, QString>& rendererMap,
         QString const& sourcePath,
         QString const& id,
+        QString const& baseBackgroundId,
         QString const& fit,
+        QRect const& box,
+        QString const& blend,
         QString* error) {
     if (!agentBackgroundId(id)) {
-        *error = QLatin1String("bad background id");
+        *error = QLatin1String("bad image id");
         return false;
     }
     bool const cover = fit == QLatin1String("cover");
     bool const stretch = fit == QLatin1String("stretch");
     if (!cover && !stretch && fit != QLatin1String("contain")) {
         *error = QLatin1String("fit must be contain, cover or stretch");
+        return false;
+    }
+    bool const multiply = blend == QLatin1String("multiply");
+    if (!multiply && blend != QLatin1String("over")) {
+        *error = QLatin1String("blend must be over or multiply");
+        return false;
+    }
+    QRect const pageBounds(0, 0, kBackgroundWidth, kBackgroundHeight);
+    if (box.width() < 1 || box.height() < 1
+            || box.x() < 0 || box.y() < 0
+            || box.x() + box.width() > kBackgroundWidth
+            || box.y() + box.height() > kBackgroundHeight) {
+        *error = QLatin1String("box must lie inside 1404x1872");
         return false;
     }
     QFileInfo const source(sourcePath);
@@ -334,9 +408,8 @@ bool installAgentBackground(
             "not a readable PNG or JPEG, or more than 16 megapixels");
         return false;
     }
-    QSize const page(kBackgroundWidth, kBackgroundHeight);
     QSize scaled = natural;
-    scaled.scale(page, stretch ? Qt::IgnoreAspectRatio
+    scaled.scale(box.size(), stretch ? Qt::IgnoreAspectRatio
         : cover ? Qt::KeepAspectRatioByExpanding : Qt::KeepAspectRatio);
     // The decoder scales while it reads (cheap for JPEG); a second smooth
     // pass below settles the exact size.
@@ -359,30 +432,42 @@ bool installAgentBackground(
 
     // Same contract as the built-in papers (see syncTemplateOverlay): the
     // paper is drawn above live ink, so white must be transparent and
-    // darkness black at matching opacity. The picture is centred on a white
-    // page; its own transparency counts as white.
-    QImage overlay(page, QImage::Format_ARGB32);
+    // darkness black at matching opacity. Start from the page's current
+    // background so template lines/dots remain intact around (and, for
+    // transparent pixels or multiply blend, behind) the added image.
+    QImage overlay(pageBounds.size(), QImage::Format_ARGB32);
     if (overlay.isNull()) {
         *error = QLatin1String("out of memory");
         return false;
     }
-    overlay.fill(qRgba(0, 0, 0, 0));
-    int const left = (page.width() - picture.width()) / 2;
-    int const top = (page.height() - picture.height()) / 2;
-    for (int y = 0; y < page.height(); ++y) {
+    loadBaseOverlay(rendererMap, baseBackgroundId, &overlay);
+
+    int const left = box.x() + (box.width() - picture.width()) / 2;
+    int const top = box.y() + (box.height() - picture.height()) / 2;
+    int const yEnd = box.y() + box.height();
+    int const xEnd = box.x() + box.width();
+    for (int y = box.y(); y < yEnd; ++y) {
         int const sy = y - top;
         if (sy < 0 || sy >= picture.height())
             continue;
         QRgb const* const from =
             reinterpret_cast<QRgb const*>(picture.constScanLine(sy));
         QRgb* const to = reinterpret_cast<QRgb*>(overlay.scanLine(y));
-        for (int x = 0; x < page.width(); ++x) {
+        for (int x = box.x(); x < xEnd; ++x) {
             int const sx = x - left;
             if (sx < 0 || sx >= picture.width())
                 continue;
-            int const alpha = qAlpha(from[sx]);
-            int const gray = (qGray(from[sx]) * alpha + 255 * (255 - alpha)) / 255;
-            to[x] = qRgba(0, 0, 0, 255 - gray);
+            int const srcA = qAlpha(from[sx]);
+            int const srcDark = 255 - qGray(from[sx]);
+            int const baseDark = qAlpha(to[x]);
+            int outDark;
+            if (multiply) {
+                int const imgDark = (srcDark * srcA) / 255;
+                outDark = 255 - ((255 - baseDark) * (255 - imgDark)) / 255;
+            } else {
+                outDark = (srcDark * srcA + baseDark * (255 - srcA)) / 255;
+            }
+            to[x] = qRgba(0, 0, 0, outDark);
         }
     }
 
@@ -415,6 +500,7 @@ bool installAgentBackground(
     }
     rendererMap.insert(id, agentBackgroundBasePath(id));
     trace(QLatin1String("agent-backgrounds: installed ") + id
+        + QLatin1String(" base=") + baseBackgroundId
         + QLatin1String(" bytes=") + QString::number(encoded.size()));
     return true;
 }

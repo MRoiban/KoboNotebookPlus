@@ -8,6 +8,7 @@
 #include "nickel_pins.h"
 #include "notebook_gestures.h"
 #include "notebook_sleep.h"
+#include "notebook_templates.h"
 #include "plugin_runtime.h"
 #include "perf_trace.h"
 #include "plugin_state.h"
@@ -147,6 +148,7 @@ static void installHookAfterNaturalLoad() {
             firmwareApi().notePadActiveTool = nullptr;
             trace("notebook-gesture: active-tool query unavailable");
         }
+        cnt::notebook_templates::installHooks(handle);
         // The agent bridge needs undo/redo and the active-tool query; without
         // them it stays off and nothing else changes.
         if (historyGestureSymbols && firmwareApi().notePadActiveTool) {
