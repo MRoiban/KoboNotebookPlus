@@ -316,6 +316,24 @@ started at 17:06:57, two seconds after the duplicate's backup; whether the
 duplicate's two saves raced with them is not established. Testing stopped;
 `close`, `page clear`, `page delete` and the layer edits remain unrun.
 
+Third run (17:15–17:24 device time), scratch notebook only. Repair that
+worked both times: leave the notebook with Back, `mv created-empty.nebo~
+created-empty.nebo` over SSH, reopen (all pages present).
+- Worked, file intact afterwards: plain stroke + `save` pairs, page turns,
+  `page duplicate`, `page move`, `layer add`, `layer rename`.
+- **Failed again:** `layer delete 2 --commit` on a page that had just been
+  duplicated and moved, with one stroke on the new layer. The plugin's
+  package save after the native delete threw ("notebook engine rejected
+  it"), and the file was again left as `.nebo~` with a `-files` folder.
+  Every later save logs `INVALID_STATE: save2_`.
+- The bridge's `save` replies ok even when the stock save logged an error:
+  it has no way to see the failure. It must check the file afterwards.
+- The first failure (17:07) was the stock save at the start of `page move`,
+  7 s after `page duplicate`, while Nickel's `iink` parser process was
+  loading the same file. Not reproduced with plain saves 3 to 10 s apart.
+- Still unrun: `close`, `page insert`, `page clear`, `page delete`.
+Cause not known; see `notes/private/save-failure-analysis.md` when written.
+
 ```json
 {"op": "read", "what": "strokes", "detail": 8, "box": [x, y, w, h]}
 {"op": "read", "what": "text"}        // or "jiix" (+ "strokes": true), "html", "svg"
