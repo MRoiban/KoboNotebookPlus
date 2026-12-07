@@ -60,7 +60,8 @@ bool runLayerOperation(
         QObject* controller,
         LayerOperation operation,
         QString const& id = QString(),
-        QString* quietError = nullptr) {
+        QString* quietError = nullptr,
+        bool quietDeleteConfirmed = false) {
     if (!controller || !dependencies.preview.firmware
             || !dependencies.preview.runtime
             || !dependencies.preview.coverCache) {
@@ -68,7 +69,8 @@ bool runLayerOperation(
             *quietError = QLatin1String("Layers unavailable.");
         return false;
     }
-    if (quietError && operation == DeleteActiveLayerOperation) {
+    if (quietError && operation == DeleteActiveLayerOperation
+            && !quietDeleteConfirmed) {
         *quietError = QLatin1String("Deleting a layer needs the user.");
         return false;
     }
@@ -113,7 +115,7 @@ bool runLayerOperation(
         return false;
     }
 
-    if (operation == DeleteActiveLayerOperation) {
+    if (operation == DeleteActiveLayerOperation && !quietError) {
         QWidget* const parent = qobject_cast<QWidget*>(context.widgetObject.data());
         if (QMessageBox::question(
                 parent,
@@ -659,6 +661,69 @@ bool selectLayerQuietly(
         return false;
     return runLayerOperation(
         dependencies, controller, ActivateLayerOperation, id, error);
+}
+
+bool deleteActiveLayerQuietly(
+        Dependencies dependencies,
+        QObject* controller,
+        QString* error) {
+    if (!error)
+        return false;
+    return runLayerOperation(
+        dependencies, controller, DeleteActiveLayerOperation, QString(),
+        error, true);
+}
+
+bool renameLayerQuietly(
+        Dependencies dependencies,
+        QObject* controller,
+        QString const& id,
+        QString const& name,
+        QString* error) {
+    if (!controller || !error || !dependencies.preview.firmware
+            || !dependencies.preview.runtime) {
+        if (error)
+            *error = QLatin1String("Layers unavailable.");
+        return false;
+    }
+    QString const trimmed = name.trimmed();
+    if (trimmed.isEmpty() || trimmed.size() > 40) {
+        *error = QLatin1String("A layer name has 1 to 40 characters.");
+        return false;
+    }
+    FirmwareApi& firmware = *dependencies.preview.firmware;
+    try {
+        LayerContext context;
+        if (!layers_state::loadLayerContext(
+                firmware,
+                *dependencies.preview.runtime,
+                controller,
+                dependencies.preview.pins.maximumNotebookLayers,
+                &context,
+                error)) {
+            return false;
+        }
+        int index = -1;
+        for (int i = 0; i < context.state.customLayers.size(); ++i) {
+            if (context.state.customLayers.at(i).id == id)
+                index = i;
+        }
+        if (index < 0) {
+            *error = QLatin1String(
+                "Only added layers can be renamed, not the page's own layer.");
+            return false;
+        }
+        context.state.customLayers[index].name = trimmed;
+        layers_state::invalidateLiveLayerContext(
+            *dependencies.preview.runtime);
+        if (!layers_state::saveLayerState(context.state, error))
+            return false;
+        trace(QLatin1String("layers: renamed id=") + id);
+        return true;
+    } catch (...) {
+        *error = QLatin1String("Layer not renamed: notebook engine error.");
+        return false;
+    }
 }
 
 } // namespace layers_menu

@@ -1168,16 +1168,14 @@ void Engine::resolve(FirmwareApi const& api, void* iinkHandle) {
 Capabilities Engine::capabilities() const {
     Capabilities cap;
     cap.selection = impl_->coreReady;
-    cap.transform = impl_->coreReady
-        && (impl_->editorTransform != nullptr
-            || (impl_->selectionTransform != nullptr
-                && impl_->transactionCtor != nullptr));
+    cap.transform = impl_->coreReady && impl_->editorTransform != nullptr;
     cap.erase = impl_->coreReady && impl_->editorErase != nullptr;
     cap.copyPaste = impl_->coreReady
         && impl_->editorCopy != nullptr && impl_->editorPaste != nullptr;
     cap.duplicate = impl_->coreReady
-        && impl_->pagePaste != nullptr
-        && impl_->transactionCtor != nullptr;
+        && impl_->editorCopy != nullptr && impl_->editorPaste != nullptr
+        && impl_->editorTransform != nullptr
+        && impl_->editorGetSelection != nullptr;
     cap.style = impl_->coreReady && impl_->editorApplyStyle != nullptr;
     cap.convert = impl_->coreReady && impl_->editorConvert != nullptr;
     return cap;
@@ -1407,20 +1405,9 @@ bool Engine::execute(
                 applied = false;
             }
         }
-        if (!applied && !usedCurrent && coreSel.constructed
-                && impl_->selectionTransform && impl_->transactionCtor) {
-            try {
-                TransactionBox tx(impl_->transactionDtor);
-                impl_->transactionCtor(tx.bytes, page.bytes, 0, 0);
-                tx.constructed = true;
-                impl_->selectionTransform(coreSel.ptr(), modelM.toAtkTransform());
-                impl_->transactionCommit(tx.bytes);
-                applied = true;
-                method = QLatin1String("core");
-            } catch (...) {
-                applied = false;
-            }
-        }
+        // No fallback: when the editor refuses a transform, applying it
+        // through the page's selection would skip the backend's model
+        // update and its locks.
         if (!applied) {
             *errorCode = QLatin1String("transform-failed");
             *errorDetail = QLatin1String("backend rejected transform");
@@ -1431,13 +1418,19 @@ bool Engine::execute(
         response->insert(QLatin1String("box_before"), rectJson(boxBefore));
         response->insert(QLatin1String("method"), method);
         // Compute updated bounding box if we have a live core selection.
-        if (!usedCurrent && coreSel.constructed && !api.selectionIsEmpty(coreSel.ptr())) {
-            ExtentOpaque const afterExt =
-                impl_->selectionExtent(coreSel.ptr(), kExtentPolicyInk);
-            RectD const afterBox =
-                mapModelExtentToScreen(afterExt, viewFromModel, pageOrigin);
-            response->insert(QLatin1String("box_after"), rectJson(afterBox));
-            response->insert(QLatin1String("box"), rectJson(afterBox));
+        // The edit is already applied; a failed read-back must not turn the
+        // reply into an error.
+        try {
+            if (!usedCurrent && coreSel.constructed
+                    && !api.selectionIsEmpty(coreSel.ptr())) {
+                ExtentOpaque const afterExt =
+                    impl_->selectionExtent(coreSel.ptr(), kExtentPolicyInk);
+                RectD const afterBox =
+                    mapModelExtentToScreen(afterExt, viewFromModel, pageOrigin);
+                response->insert(QLatin1String("box_after"), rectJson(afterBox));
+                response->insert(QLatin1String("box"), rectJson(afterBox));
+            }
+        } catch (...) {
         }
         return true;
     }
@@ -1474,36 +1467,87 @@ bool Engine::execute(
             modelM = Affine2D::multiply(
                 modelFromView, Affine2D::multiply(viewM, viewFromModel));
         }
+        // Through the editor, as the stock copy and paste do: copy the
+        // selection, paste it at the original's centre, then move the pasted
+        // ink (which the editor leaves selected) to where it was asked for.
         try {
-            TransactionBox tx(impl_->transactionDtor);
-            impl_->transactionCtor(tx.bytes, page.bytes, 0, 0);
-            tx.constructed = true;
-            CoreSelectionBox pastedSel;
-            impl_->pagePaste(pastedSel.ptr(), page.bytes, coreSel.ptr());
-            pastedSel.constructed = true;
-            if (hasTransformParams && impl_->selectionTransform
-                    && !api.selectionIsEmpty(pastedSel.ptr())) {
-                impl_->selectionTransform(pastedSel.ptr(), modelM.toAtkTransform());
-            }
-            impl_->transactionCommit(tx.bytes);
-            refreshNotebook(api, notebook);
-            response->insert(QLatin1String("duplicated"), true);
-            response->insert(QLatin1String("box_before"), rectJson(boxBefore));
-            if (!api.selectionIsEmpty(pastedSel.ptr())) {
-                ExtentOpaque const afterExt =
-                    impl_->selectionExtent(pastedSel.ptr(), kExtentPolicyInk);
-                RectD const afterBox =
-                    mapModelExtentToScreen(afterExt, viewFromModel, pageOrigin);
-                response->insert(QLatin1String("box_after"), rectJson(afterBox));
-                response->insert(QLatin1String("box"), rectJson(afterBox));
-                response->insert(QLatin1String("pasted_strokes"),
-                    impl_->selectionInkItemsCount(pastedSel.ptr()));
-            }
-            return true;
+            impl_->editorCopy(editor, contentSel);
         } catch (...) {
             *errorCode = QLatin1String("duplicate-failed");
+            *errorDetail = QLatin1String("copy");
             return false;
         }
+        try {
+            impl_->editorPaste(
+                editor,
+                static_cast<float>(
+                    boxBefore.x + boxBefore.w / 2.0 - pageOrigin.x()),
+                static_cast<float>(
+                    boxBefore.y + boxBefore.h / 2.0 - pageOrigin.y()));
+        } catch (...) {
+            *errorCode = QLatin1String("duplicate-failed");
+            *errorDetail = QLatin1String("paste");
+            return false;
+        }
+        response->insert(QLatin1String("duplicated"), true);
+        response->insert(QLatin1String("box_before"), rectJson(boxBefore));
+        // From here the copy exists; report what could not be done instead
+        // of failing.
+        try {
+            SharedContentSelection const pasted =
+                impl_->editorGetSelection(editor);
+            RectD pastedBox;
+            if (pasted) {
+                SelectionBox const mbox =
+                    impl_->contentSelectionGetBox(pasted.get());
+                if (mbox.width > 0.0f || mbox.height > 0.0f) {
+                    pastedBox = mapModelBoxToScreen(
+                        mbox, viewFromModel, pageOrigin);
+                }
+            }
+            if (!pastedBox.valid) {
+                response->insert(QLatin1String("placed"),
+                    QLatin1String("at-original-centre"));
+            } else {
+                Affine2D align = Affine2D::identity();
+                align.x0 = (boxBefore.x + boxBefore.w / 2.0)
+                    - (pastedBox.x + pastedBox.w / 2.0);
+                align.y0 = (boxBefore.y + boxBefore.h / 2.0)
+                    - (pastedBox.y + pastedBox.h / 2.0);
+                Affine2D viewM = align;
+                if (hasTransformParams) {
+                    Affine2D requested;
+                    QString ignoredCode;
+                    QString ignoredDetail;
+                    if (impl_->computeViewTransform(
+                            request, boxBefore, pageOrigin, false,
+                            &requested, &ignoredCode, &ignoredDetail)) {
+                        viewM = Affine2D::multiply(requested, align);
+                    }
+                }
+                modelM = Affine2D::multiply(
+                    modelFromView, Affine2D::multiply(viewM, viewFromModel));
+                impl_->editorTransform(
+                    editor, pasted, modelM.toGraphicsTransform());
+                SharedContentSelection const moved =
+                    impl_->editorGetSelection(editor);
+                if (moved) {
+                    RectD const afterBox = mapModelBoxToScreen(
+                        impl_->contentSelectionGetBox(moved.get()),
+                        viewFromModel, pageOrigin);
+                    response->insert(
+                        QLatin1String("box_after"), rectJson(afterBox));
+                    response->insert(QLatin1String("box"), rectJson(afterBox));
+                }
+                response->insert(QLatin1String("placed"),
+                    QLatin1String("as-requested"));
+            }
+        } catch (...) {
+            response->insert(QLatin1String("placed"),
+                QLatin1String("at-original-centre"));
+        }
+        refreshNotebook(api, notebook);
+        return true;
     }
 
     if (action == QLatin1String("restyle")) {

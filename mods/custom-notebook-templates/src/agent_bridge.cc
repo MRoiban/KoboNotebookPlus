@@ -626,6 +626,14 @@ private:
         can.insert(QLatin1String("pages"),
             swipePage_ != nullptr && services_.pageInfo != nullptr);
         can.insert(QLatin1String("layers"), services_.listLayers != nullptr);
+        can.insert(QLatin1String("save"), services_.save != nullptr);
+        can.insert(QLatin1String("page_edit"),
+            services_.duplicatePage != nullptr
+            && services_.movePage != nullptr);
+        can.insert(QLatin1String("layer_delete"),
+            services_.deleteActiveLayer != nullptr);
+        can.insert(QLatin1String("layer_rename"),
+            services_.renameLayer != nullptr);
         can.insert(QLatin1String("backgrounds"),
             services_.setBackground != nullptr);
         can.insert(QLatin1String("add_image"),
@@ -801,6 +809,11 @@ private:
         } else if (op == QLatin1String("undo")
                 || op == QLatin1String("redo")) {
             history(id, request, op == QLatin1String("undo"));
+        } else if (op == QLatin1String("save")) {
+            save(id);
+        } else if (op == QLatin1String("page")
+                && request.contains(QLatin1String("action"))) {
+            editPage(id, request);
         } else if (op == QLatin1String("page")) {
             turnPage(id, request);
         } else if (op == QLatin1String("layer")) {
@@ -1028,6 +1041,95 @@ private:
         replyOk(id, response);
     }
 
+    // {"op":"save"}: write the open notebook to its file now.
+    void save(QString const& id) {
+        QString reason;
+        QWidget* const notebook = openNotebook(&reason);
+        if (!notebook) {
+            replyError(id, "not-usable", reason);
+            return;
+        }
+        if (!services_.save) {
+            replyError(id, "unavailable", QLatin1String("save"));
+            return;
+        }
+        if (engineBusy(notebook)) {
+            replyError(id, "engine-busy");
+            return;
+        }
+        QString error;
+        trace(QLatin1String("agent-bridge: ") + id + QLatin1String(" save"));
+        if (!services_.save(notebook, &error)) {
+            replyError(id, "save-failed", error);
+            return;
+        }
+        replyOk(id);
+    }
+
+    // {"op":"page","action":"duplicate"}
+    // {"op":"page","action":"move","to":N} with N a page number from 1.
+    // Both act on the showing page through the plugin's page code, which
+    // saves, backs the notebook up, and then changes it.
+    void editPage(QString const& id, QJsonObject const& request) {
+        QString reason;
+        QWidget* const notebook = usableNotebook(&reason);
+        if (!notebook) {
+            replyError(id, "not-usable", reason);
+            return;
+        }
+        if (!services_.duplicatePage || !services_.movePage) {
+            replyError(id, "unavailable", QLatin1String("page-edit"));
+            return;
+        }
+        if (engineBusy(notebook)) {
+            replyError(id, "engine-busy");
+            return;
+        }
+        int index = -1;
+        int count = 0;
+        if (!pageInfo(notebook, &index, &count)) {
+            replyError(id, "unavailable", QLatin1String("pages"));
+            return;
+        }
+        QString const action =
+            request.value(QLatin1String("action")).toString();
+        QString error;
+        QJsonObject response;
+        response.insert(QLatin1String("from"), index + 1);
+        if (action == QLatin1String("duplicate")) {
+            trace(QLatin1String("agent-bridge: ") + id
+                + QLatin1String(" page duplicate ")
+                + QString::number(index + 1));
+            if (!services_.duplicatePage(notebook, &error)) {
+                replyError(id, "page-failed", error);
+                return;
+            }
+        } else if (action == QLatin1String("move")) {
+            int const target =
+                request.value(QLatin1String("to")).toInt(0) - 1;
+            if (target < 0 || target >= count) {
+                replyError(id, "no-such-page",
+                    QString::number(target + 1) + QLatin1String(" of ")
+                    + QString::number(count));
+                return;
+            }
+            trace(QLatin1String("agent-bridge: ") + id
+                + QLatin1String(" page move ") + QString::number(index + 1)
+                + QLatin1String(" -> ") + QString::number(target + 1));
+            if (!services_.movePage(notebook, target, &error)) {
+                replyError(id, "page-failed", error);
+                return;
+            }
+            response.insert(QLatin1String("to"), target + 1);
+        } else {
+            replyError(id, "bad-page-action");
+            return;
+        }
+        trace(QLatin1String("agent-bridge: ") + id
+            + QLatin1String(" page edit returned"));
+        replyOk(id, response);
+    }
+
     // ---- layers ----------------------------------------------------------
 
     bool layersJson(QWidget* notebook, QJsonObject* response, QString* error,
@@ -1097,6 +1199,65 @@ private:
             }
             if (!services_.selectLayer(
                     notebook, layers.at(number - 1).id, &error)) {
+                replyError(id, "layer-failed", error);
+                return;
+            }
+        } else if (action == QLatin1String("rename")) {
+            QVector<Layer> layers;
+            QJsonObject before;
+            if (!services_.renameLayer) {
+                replyError(id, "unavailable", QLatin1String("layer-rename"));
+                return;
+            }
+            if (!layersJson(notebook, &before, &error, &layers)) {
+                replyError(id, "layer-failed", error);
+                return;
+            }
+            int const number = request.value(QLatin1String("layer")).toInt(0);
+            if (number < 1 || number > layers.size()) {
+                replyError(id, "no-such-layer",
+                    QString::number(number) + QLatin1String(" of ")
+                    + QString::number(layers.size()));
+                return;
+            }
+            if (!services_.renameLayer(
+                    notebook, layers.at(number - 1).id,
+                    request.value(QLatin1String("name")).toString(),
+                    &error)) {
+                replyError(id, "layer-failed", error);
+                return;
+            }
+        } else if (action == QLatin1String("delete")) {
+            // Deletes the ACTIVE added layer and all ink on it. The caller
+            // states the layer number it means and confirms; a mismatch or a
+            // missing confirmation changes nothing.
+            QVector<Layer> layers;
+            QJsonObject before;
+            if (!services_.deleteActiveLayer) {
+                replyError(id, "unavailable", QLatin1String("layer-delete"));
+                return;
+            }
+            if (!request.value(QLatin1String("confirm")).toBool(false)) {
+                replyError(id, "confirm-required");
+                return;
+            }
+            if (!layersJson(notebook, &before, &error, &layers)) {
+                replyError(id, "layer-failed", error);
+                return;
+            }
+            int const number = request.value(QLatin1String("layer")).toInt(0);
+            if (number < 2 || number > layers.size()
+                    || before.value(QLatin1String("active")).toInt(0)
+                        != number) {
+                replyError(id, "layer-not-active",
+                    QLatin1String("select the layer first; active=")
+                    + QString::number(
+                        before.value(QLatin1String("active")).toInt(0)));
+                return;
+            }
+            trace(QLatin1String("agent-bridge: ") + id
+                + QLatin1String(" layer delete ") + QString::number(number));
+            if (!services_.deleteActiveLayer(notebook, &error)) {
                 replyError(id, "layer-failed", error);
                 return;
             }
