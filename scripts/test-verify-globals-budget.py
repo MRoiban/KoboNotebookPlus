@@ -286,7 +286,7 @@ class RepositoryGlobalsBudgetTests(unittest.TestCase):
         self.assertEqual(promoted.count("mutex"), 0)
         # Versioned artifact-cache tags, gesture settle constants, export-name
         # bounds, and notebook-open labels are immutable POD/string data only.
-        self.assertEqual(promoted.count("immutable"), 180)
+        self.assertEqual(promoted.count("immutable"), 212)
         self.assertEqual(
             {
                 (declaration.path.name, declaration.name)
@@ -474,6 +474,38 @@ class RepositoryGlobalsBudgetTests(unittest.TestCase):
                 ("notebook_templates.cc", "kParameterSetSetStringSymbol"),
                 ("notebook_templates.cc", "kParameterSetSetStringVma"),
                 ("agent_selection.cc", "kPins"),
+                ("agent_content.cc", "kPageInkSymbol"),
+                ("agent_content.cc", "kPageInkVma"),
+                ("agent_content.cc", "kInkStrokeAtSymbol"),
+                ("agent_content.cc", "kInkStrokeAtVma"),
+                ("agent_content.cc", "kStrokeSampleCountSymbol"),
+                ("agent_content.cc", "kStrokeSampleCountVma"),
+                ("agent_content.cc", "kStrokePointsSymbol"),
+                ("agent_content.cc", "kStrokePointsVma"),
+                ("agent_content.cc", "kEngineErrorDtorSymbol"),
+                ("agent_content.cc", "kEngineErrorDtorVma"),
+                ("agent_content.cc", "kEditorExportSymbol"),
+                ("agent_content.cc", "kEditorExportVma"),
+                ("agent_content.cc", "kEngineCreateParameterSetSymbol"),
+                ("agent_content.cc", "kEngineCreateParameterSetVma"),
+                ("agent_content.cc", "kEngineCreateParameterSetSlot"),
+                ("agent_content.cc", "kParameterSetSetStringSymbol"),
+                ("agent_content.cc", "kParameterSetSetStringVma"),
+                ("agent_content.cc", "kParameterSetSetBooleanSymbol"),
+                ("agent_content.cc", "kParameterSetSetBooleanVma"),
+                ("agent_content.cc", "kNotePadQuitSymbol"),
+                ("agent_content.cc", "kNotePadQuitVma"),
+                ("agent_content.cc", "kNotePadHideMenuSymbol"),
+                ("agent_content.cc", "kNotePadHideMenuVma"),
+                ("agent_content.cc", "kNotePadShowMenuSymbol"),
+                ("agent_content.cc", "kNotePadShowMenuVma"),
+                ("agent_content.cc", "kNotePadRefreshSymbol"),
+                ("agent_content.cc", "kNotePadRefreshVma"),
+                ("agent_content.cc", "kWidgetClearSymbol"),
+                ("agent_content.cc", "kWidgetClearVma"),
+                ("agent_content.cc", "kWidgetDeletePageSymbol"),
+                ("agent_content.cc", "kWidgetDeletePageVma"),
+                ("agent_content.cc", "kExportTemporaryFile"),
             },
         )
 
@@ -498,7 +530,7 @@ class RepositoryGlobalsBudgetTests(unittest.TestCase):
             result.stdout,
         )
         self.assertIn(
-            "promoted-TU immutable namespace objects: 180",
+            "promoted-TU immutable namespace objects: 212",
             result.stdout,
         )
         self.assertIn("Globals budget verified", result.stdout)

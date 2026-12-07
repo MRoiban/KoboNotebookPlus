@@ -11,7 +11,7 @@ override SOURCES  += src/firmware_resolver.cc src/nickel_pins.cc src/perf_trace.
 	src/page_actions.cc src/export_naming.cc src/export_range.cc \
 	src/passive_input.cc src/passive_input_router.cc \
 	src/three_finger_swipe.cc src/three_finger_double_tap.cc src/notebook_gestures.cc \
-	src/notebook_templates.cc src/agent_selection.cc src/agent_bridge.cc src/agent_services.cc \
+	src/notebook_templates.cc src/agent_selection.cc src/agent_content.cc src/agent_bridge.cc src/agent_services.cc \
 	src/notebook_sleep.cc src/open_profiler.cc src/prewarm.cc src/visibility.cc src/eraser_menu.cc src/layers_state.cc \
 	src/layers_service.cc src/layers_preview.cc src/layers_eraser.cc src/layers_menu.cc \
 	src/plugin_runtime.cc src/plugin_entry.cc src/hooks.cc src/visibility_hooks.cc

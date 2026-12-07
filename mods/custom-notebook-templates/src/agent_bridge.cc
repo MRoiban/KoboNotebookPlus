@@ -1,6 +1,8 @@
 #include "agent_bridge.h"
 
+#include "agent_content.h"
 #include "agent_selection.h"
+#include "plugin_runtime.h"
 #include "firmware_api.h"
 #include "firmware_resolver.h"
 #include "notebook_gestures.h"
@@ -427,6 +429,7 @@ private:
             }
             selection_.resolve(api_, iink);
         }
+        content_.resolve(api_, iink, iinknoteHandle);
         if (!resolvePinned(iinknoteHandle, kSwipePageSymbol,
                     kSwipePageVma, &swipePage_)
                 || !resolvePinned(iinknoteHandle, kScrollValueSymbol,
@@ -642,6 +645,14 @@ private:
         can.insert(QLatin1String("notebook_template"),
             services_.notebookTemplateHooksReady != nullptr
             && services_.notebookTemplateHooksReady());
+        agent_content::Capabilities const conCap = content_.capabilities();
+        can.insert(QLatin1String("read_strokes"), conCap.readStrokes);
+        can.insert(QLatin1String("read_text"), conCap.exportText);
+        can.insert(QLatin1String("menu"), conCap.noteMenu);
+        can.insert(QLatin1String("close"),
+            conCap.close && services_.save != nullptr);
+        can.insert(QLatin1String("page_clear"), conCap.clearPage);
+        can.insert(QLatin1String("page_delete"), conCap.deletePage);
         agent_selection::Capabilities const selCap = selection_.capabilities();
         can.insert(QLatin1String("selection"), selCap.selection);
         can.insert(QLatin1String("selection_transform"), selCap.transform);
@@ -824,6 +835,12 @@ private:
             addImage(id, request);
         } else if (op == QLatin1String("selection")) {
             selection(id, request);
+        } else if (op == QLatin1String("read")) {
+            read(id, request);
+        } else if (op == QLatin1String("menu")) {
+            menu(id, request);
+        } else if (op == QLatin1String("close")) {
+            closeNotebook(id);
         } else {
             replyError(id, "unknown-op");
         }
@@ -1077,7 +1094,12 @@ private:
             replyError(id, "not-usable", reason);
             return;
         }
-        if (!services_.duplicatePage || !services_.movePage) {
+        QString const action =
+            request.value(QLatin1String("action")).toString();
+        bool const destructive = action == QLatin1String("clear")
+            || action == QLatin1String("delete");
+        if (!destructive
+                && (!services_.duplicatePage || !services_.movePage)) {
             replyError(id, "unavailable", QLatin1String("page-edit"));
             return;
         }
@@ -1091,8 +1113,11 @@ private:
             replyError(id, "unavailable", QLatin1String("pages"));
             return;
         }
-        QString const action =
-            request.value(QLatin1String("action")).toString();
+        if (destructive) {
+            destroyPage(id, request, notebook, index, count,
+                action == QLatin1String("delete"));
+            return;
+        }
         QString error;
         QJsonObject response;
         response.insert(QLatin1String("from"), index + 1);
@@ -1128,6 +1153,137 @@ private:
         trace(QLatin1String("agent-bridge: ") + id
             + QLatin1String(" page edit returned"));
         replyOk(id, response);
+    }
+
+    // {"op":"page","action":"clear"|"delete","confirm":true}
+    // Destructive, so `confirm` must be true. The notebook is saved and
+    // backed up first, and the reply names the backup.
+    void destroyPage(QString const& id, QJsonObject const& request,
+            QWidget* notebook, int index, int count, bool deleting) {
+        agent_content::Capabilities const cap = content_.capabilities();
+        if (deleting ? !cap.deletePage : !cap.clearPage) {
+            replyError(id, "unavailable",
+                QLatin1String(deleting ? "page-delete" : "page-clear"));
+            return;
+        }
+        if (!request.value(QLatin1String("confirm")).toBool(false)) {
+            replyError(id, "confirm-required");
+            return;
+        }
+        if (deleting && count < 2) {
+            replyError(id, "last-page");
+            return;
+        }
+        int const inkBefore = inkStrokes(notebook);
+        trace(QLatin1String("agent-bridge: ") + id
+            + QLatin1String(deleting ? " page delete " : " page clear ")
+            + QString::number(index + 1) + QLatin1String(" of ")
+            + QString::number(count) + QLatin1String(" ink=")
+            + QString::number(inkBefore));
+        QString backupPath;
+        QString error;
+        bool const ok = deleting
+            ? content_.deletePage(
+                api_, notebook, pageBackupRoot(), &backupPath, &error)
+            : content_.clearPage(
+                api_, notebook, pageBackupRoot(), &backupPath, &error);
+        if (!ok) {
+            replyError(id, "page-failed", error);
+            return;
+        }
+        trace(QLatin1String("agent-bridge: ") + id
+            + QLatin1String(" page edit returned"));
+        QJsonObject response;
+        response.insert(QLatin1String("from"), index + 1);
+        response.insert(QLatin1String("backup"), backupPath);
+        if (inkBefore >= 0)
+            response.insert(QLatin1String("ink_before"), inkBefore);
+        replyOk(id, response);
+    }
+
+    // {"op":"read","what":"strokes"|"text"|"jiix", ...}: the showing page's
+    // content, read from the engine. Changes nothing.
+    void read(QString const& id, QJsonObject const& request) {
+        QString reason;
+        QWidget* const notebook = openNotebook(&reason);
+        if (!notebook) {
+            replyError(id, "not-usable", reason);
+            return;
+        }
+        if (engineBusy(notebook)) {
+            replyError(id, "engine-busy");
+            return;
+        }
+        QString const what =
+            request.value(QLatin1String("what")).toString();
+        QJsonObject response;
+        QString errorCode;
+        QString errorDetail;
+        bool ok = false;
+        if (what == QLatin1String("strokes")) {
+            ok = content_.readStrokes(
+                api_, notebook, pageRect(notebook).topLeft(),
+                inkStrokes(notebook), request,
+                &response, &errorCode, &errorDetail);
+        } else if (what == QLatin1String("text")
+                || what == QLatin1String("jiix")) {
+            ok = content_.exportText(
+                api_, notebook, request,
+                &response, &errorCode, &errorDetail);
+        } else {
+            replyError(id, "bad-read");
+            return;
+        }
+        if (!ok) {
+            QByteArray const codeBytes = errorCode.toUtf8();
+            replyError(id,
+                codeBytes.isEmpty() ? "read-failed" : codeBytes.constData(),
+                errorDetail);
+            return;
+        }
+        replyOk(id, response);
+    }
+
+    // {"op":"menu","show":true|false}: the notebook's toolbar and scrubber.
+    void menu(QString const& id, QJsonObject const& request) {
+        QString reason;
+        QWidget* const notebook = usableNotebook(&reason);
+        if (!notebook) {
+            replyError(id, "not-usable", reason);
+            return;
+        }
+        if (!request.value(QLatin1String("show")).isBool()) {
+            replyError(id, "bad-menu");
+            return;
+        }
+        QString error;
+        if (!content_.setNoteMenu(notebook,
+                request.value(QLatin1String("show")).toBool(), &error)) {
+            replyError(id, "unavailable", error);
+            return;
+        }
+        replyOk(id);
+    }
+
+    // {"op":"close"}: save, then leave the notebook as its Back button does.
+    void closeNotebook(QString const& id) {
+        QString reason;
+        QWidget* const notebook = usableNotebook(&reason);
+        if (!notebook) {
+            replyError(id, "not-usable", reason);
+            return;
+        }
+        if (engineBusy(notebook)) {
+            replyError(id, "engine-busy");
+            return;
+        }
+        trace(QLatin1String("agent-bridge: ") + id + QLatin1String(" close"));
+        QString error;
+        if (!content_.close(api_, notebook, this, &error)) {
+            replyError(id, "unavailable", error);
+            return;
+        }
+        replyOk(id);
     }
 
     // ---- layers ----------------------------------------------------------
@@ -1958,6 +2114,7 @@ private:
     notebook_gestures::RuntimeState& notebooks_;
     Services services_;
     agent_selection::Engine selection_;
+    agent_content::Engine content_;
     PageInk pageInk_;
     InkStrokeCount inkStrokeCount_;
     EngineErrorDestructor engineErrorDestructor_;
