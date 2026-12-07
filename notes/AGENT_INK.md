@@ -304,6 +304,18 @@ edits. **Defect found:** `selection` `select` works, but `move` replied ok
 with `method: editor` and moved nothing (same box, same stroke points, same
 screen). Testing stopped there; the cause is not known.
 
+Second run the same day: `page duplicate` (15 → copy at 16) and `page move`
+(16 → 14) both replied ok. But from 17:07:04 Nickel logged
+`IInkNotePadWidget::save() "NO_SUCH_FILE: save2_"`, then `INVALID_STATE`, and
+the notebook file was left as `created-empty.nebo~` with no
+`created-empty.nebo`; Nickel's file scan then removed the volume from its
+library. `layer add` was refused ("notebook path could not be verified")
+because of that. The `~` file is a valid archive (74 entries; copy in
+`~/Backups/kobo/`). A Nickel file-system sync and the `iink` parser process
+started at 17:06:57, two seconds after the duplicate's backup; whether the
+duplicate's two saves raced with them is not established. Testing stopped;
+`close`, `page clear`, `page delete` and the layer edits remain unrun.
+
 ```json
 {"op": "read", "what": "strokes", "detail": 8, "box": [x, y, w, h]}
 {"op": "read", "what": "text"}        // or "jiix" (+ "strokes": true), "html", "svg"
